@@ -311,7 +311,7 @@ export const ReferencesModal: React.FC<{
     >
       <div className="space-y-3">
         <p className="text-xs text-[#655B5D]">
-          Paste one APA reference per line. Entries lacking a year or marked <span className="font-mono">[VERIFY]</span> are flagged automatically so you can verify them in your library database before submission.
+          Paste one APA reference per line. Entries lacking a publication year or containing stray placeholder tags are flagged automatically before export.
         </p>
         <div className="flex flex-wrap gap-2">
           <button
@@ -859,7 +859,7 @@ export const ChapterStudioModal: React.FC<{
                 rows={2}
                 value={draft.acknowledgement}
                 onChange={(e) => onUpdateDraft((p) => ({ ...p, acknowledgement: e.target.value }))}
-                placeholder="Acknowledgements (≤200 words)"
+                placeholder="One short paragraph thanking only your college/campus for academic support (no supervisors or blank dashes)"
                 className="w-full rounded-xl border border-stone-300 bg-white p-2 text-xs"
               />
             </label>

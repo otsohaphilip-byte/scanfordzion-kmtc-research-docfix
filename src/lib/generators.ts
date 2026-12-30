@@ -6,9 +6,12 @@ import {
   QuestionnaireSection,
 } from '../types/kmtc';
 import {
+  cleanAwardLevel,
   cleanReferencesList,
+  getDefaultAcknowledgement,
   sanitizeAndOrderSections,
   stripDepartmentPrefix,
+  stripProgrammePrefix,
   uid,
 } from './kmtcRules';
 
@@ -60,14 +63,18 @@ function seededWeights(seedStr: string, optionCount: number): number[] {
 }
 
 /**
- * Enforces the required n < 100 ceiling everywhere in the pipeline.
+ * Enforces the required n < 100 AND n <= N ceiling everywhere in the pipeline.
  */
 export function getEffectiveSampleN(draft: DraftDocument): number {
+  const parsedN = Number(draft.metadata.targetPopulationN);
+  const hasPop = Number.isFinite(parsedN) && parsedN > 0;
+  const maxAllowed = hasPop ? Math.min(99, Math.round(parsedN)) : 99;
+
   const parsed = Number(draft.metadata.calculatedSampleN);
   if (Number.isFinite(parsed) && parsed > 0) {
-    return Math.min(99, Math.max(1, Math.round(parsed)));
+    return Math.min(maxAllowed, Math.max(1, Math.round(parsed)));
   }
-  return 60;
+  return Math.min(60, maxAllowed);
 }
 
 function getSitePhrase(draft: DraftDocument): string {
@@ -76,8 +83,38 @@ function getSitePhrase(draft: DraftDocument): string {
 
 function getStudyTopicPhrase(draft: DraftDocument): string {
   const t = draft.metadata.exactTitle.trim();
-  if (!t) return 'the study topic';
+  if (!t) return 'the research focus';
   return t.length > 110 ? `${t.slice(0, 110).trim()}…` : t;
+}
+
+/**
+ * Extracts a concise, topic-specific core phrase from the study title
+ * (e.g., "Assessment of Hand Hygiene Compliance among Nurses at Moi TRH"
+ * -> "hand hygiene compliance") so all 20 questionnaire items are specific
+ * to the student's actual study rather than generic filler stems.
+ */
+export function extractTopicCorePhrase(draft: DraftDocument): string {
+  const raw = draft.metadata.exactTitle.trim().replace(/\.$/, '');
+  if (!raw) {
+    const dept = stripDepartmentPrefix(draft.metadata.department);
+    return dept ? `${dept.toLowerCase()} service delivery` : 'the study intervention';
+  }
+  let core = raw
+    .replace(
+      /^(?:an?\s+)?(?:assessment|evaluation|investigation|analysis|study|survey|determinants?|factors?\s+(?:influencing|affecting|associated\s+with)|prevalence|incidence|knowledge,?\s+attitudes?,?\s+and\s+practices?|knowledge\s+and\s+practices?|barriers?\s+to|challenges?\s+facing|utilization|uptake|adherence|compliance|effect|impact|role|relationship\s+between)\s+(?:of|to|on|in|towards|regarding)?\s*/i,
+      ''
+    )
+    .replace(/\s+(?:among|in|at|of|for|visiting|attending|receiving)\s+.*$/i, '')
+    .replace(/\s+[:\-–]\s+.*$/, '')
+    .trim();
+
+  if (core.length < 4 || core.length > 72) {
+    core = raw.split(/\s+(?:among|at)\s+/i)[0].trim();
+  }
+  if (core.length > 68) {
+    core = core.split(/\s+/).slice(0, 7).join(' ').trim();
+  }
+  return core.charAt(0).toLowerCase() + core.slice(1);
 }
 
 export function getObjectivesList(draft: DraftDocument): string[] {
@@ -119,6 +156,7 @@ export function countQuestionnaireItems(q: QuestionnaireData | null | undefined)
  */
 export function buildFastQuestionnaire(draft: DraftDocument, extraFocus = ''): QuestionnaireData {
   const site = getSitePhrase(draft);
+  const topicCore = extractTopicCorePhrase(draft);
   const sampleN = getEffectiveSampleN(draft);
   const popN = draft.metadata.targetPopulationN.trim();
   const baseObjectives = getObjectivesList(draft);
@@ -128,83 +166,83 @@ export function buildFastQuestionnaire(draft: DraftDocument, extraFocus = ''): Q
   const sectionSpecs = [
     {
       code: 'B',
-      title: baseObjectives[0] || `Knowledge and Awareness at ${site}`,
+      title: baseObjectives[0] || `Knowledge and Awareness of ${topicCore} at ${site}`,
       q1: {
-        prompt: 'How would you rate your overall knowledge regarding the core concepts of this topic?',
+        prompt: `How would you rate your overall knowledge regarding ${topicCore}?`,
         options: ['Adequate knowledge', 'Moderate knowledge', 'Limited knowledge'],
       },
       q2: {
-        prompt: 'Have you received formal orientation, health education, or training on this topic in the past 12 months?',
+        prompt: `Have you received formal orientation, health education, or training on ${topicCore} in the past 12 months?`,
         options: ['Yes', 'No', 'Not sure'],
       },
       q3: {
-        prompt: 'What is your primary source of information on this subject?',
+        prompt: `What is your primary source of information regarding ${topicCore}?`,
         options: ['Healthcare staff / guidelines', 'Formal training / school', 'Mass media / internet', 'Peers / community'],
       },
       q4: {
-        prompt: 'How confident are you in applying recommended guidelines in daily practice or care?',
+        prompt: `How confident are you in applying current standards for ${topicCore} in daily practice or care?`,
         options: ['Very confident', 'Moderately confident', 'Slightly confident', 'Not confident'],
       },
     },
     {
       code: 'C',
-      title: baseObjectives[1] || `Practices and Service Utilization at ${site}`,
+      title: baseObjectives[1] || `Practices Related to ${topicCore} at ${site}`,
       q1: {
-        prompt: 'How consistently are recommended protocols or practices followed at this site?',
+        prompt: `How consistently are standard ${topicCore} measures followed at ${site}?`,
         options: ['Always / Consistently', 'Most of the time', 'Rarely', 'Never'],
       },
       q2: {
-        prompt: 'How frequently do you engage in routine follow-up or quality checks related to this topic?',
+        prompt: `How frequently do you participate in routine follow-up or checks related to ${topicCore}?`,
         options: ['Regularly', 'Occasionally', 'Seldom', 'Not at all'],
       },
       q3: {
-        prompt: `Overall, how satisfied are you with current service delivery or outcomes at ${site}?`,
+        prompt: `Overall, how satisfied are you with current ${topicCore} services or outcomes at ${site}?`,
         options: ['Very satisfied', 'Satisfied', 'Neutral', 'Dissatisfied'],
       },
       q4: {
-        prompt: 'Are standard job aids, checklists, or educational materials readily available when needed?',
+        prompt: `Are standard job aids, checklists, or educational materials for ${topicCore} readily available when needed?`,
         options: ['Fully available', 'Partially available', 'Not available'],
       },
     },
     {
       code: 'D',
-      title: baseObjectives[2] || `Attitudes and Perceptions at ${site}`,
+      title: baseObjectives[2] || `Attitudes and Perceptions Toward ${topicCore}`,
       q1: {
-        prompt: 'Recommended interventions for this condition/topic improve overall outcomes.',
+        prompt: `Strengthening ${topicCore} measures leads to better outcomes at ${site}.`,
         options: ['Strongly Agree', 'Agree', 'Neutral', 'Disagree', 'Strongly Disagree'],
       },
       q2: {
-        prompt: 'Periodic mentorship and counselling strengthen adherence and quality of care.',
+        prompt: `Periodic mentorship and counselling improve adherence and quality of ${topicCore}.`,
         options: ['Strongly Agree', 'Agree', 'Neutral', 'Disagree', 'Strongly Disagree'],
       },
       q3: {
-        prompt: `Communication between providers and clients regarding this topic at ${site} is clear and timely.`,
+        prompt: `Communication between providers and clients regarding ${topicCore} at ${site} is clear and timely.`,
         options: ['Strongly Agree', 'Agree', 'Neutral', 'Disagree', 'Strongly Disagree'],
       },
       q4: {
-        prompt: 'Continuous improvement on this issue should be a top institutional priority.',
+        prompt: `Continuous improvement in ${topicCore} should be a top institutional priority at ${site}.`,
         options: ['Strongly Agree', 'Agree', 'Neutral', 'Disagree', 'Strongly Disagree'],
       },
     },
     {
       code: 'E',
-      title: baseObjectives[3] || `Institutional and Individual Factors at ${site}`,
+      title: baseObjectives[3] || `Institutional and Individual Factors Influencing ${topicCore}`,
       q1: {
-        prompt: `Which facility-level barrier most affects outcomes at ${site}?`,
+        prompt: `Which facility-level barrier most affects ${topicCore} at ${site}?`,
         options: ['Staffing / workload constraints', 'Supply or equipment shortage', 'Waiting time / access', 'Limited training updates'],
       },
       q2: {
-        prompt: 'Which individual or social factor most influences adherence or participation?',
+        prompt: `Which individual or social factor most influences participation in ${topicCore}?`,
         options: ['Awareness / beliefs', 'Financial / transport costs', 'Time constraints', 'Family / peer support'],
       },
       q3: {
-        prompt: 'Have stock-outs, delays, or resource shortages hindered recommended action in the last 3 months?',
+        prompt: `Have stock-outs, delays, or resource shortages hindered ${topicCore} at ${site} in the last 3 months?`,
         options: ['Yes, frequently', 'Yes, occasionally', 'Rarely', 'Never'],
       },
       q4: {
         prompt: extraClean
           ? `Which improvement priority matters most regarding ${extraClean}?`
-          : `Which strategy would most effectively strengthen outcomes at ${site}?`,
+          : `Which strategy would most effectively strengthen ${topicCore} at ${site}?`,
         options: ['Ongoing training & sensitization', 'Resource & supply strengthening', 'Improved supervision & feedback', 'Client / community outreach'],
       },
     },
@@ -513,13 +551,43 @@ export function applyGeneratedChapter4And5ToDraft(draft: DraftDocument): DraftDo
     nextStudyType
   );
 
+  // Build synchronized single-spaced unparagraphed Abstract (<= 350 words) matching Ch 4 & 5
+  const site = getSitePhrase(draft);
+  const topicCore = extractTopicCorePhrase(draft);
+  const popN = draft.metadata.targetPopulationN.trim() || String(Math.max(sampleN, 120));
+  const pickTop = (idx: number): string => {
+    const t = tables[idx];
+    if (!t || !t.rows.length) return '';
+    const lead = [...t.rows].sort((a, b) => b.frequency - a.frequency)[0];
+    const pct = ((lead.frequency / sampleN) * 100).toFixed(1);
+    return `${lead.category} (${lead.frequency}/${sampleN}; ${pct}%)`;
+  };
+  const topKnow = pickTop(4);
+  const topPrac = pickTop(8);
+  const topAtt = pickTop(12);
+  const topFactor = pickTop(16);
+  const exactTitle = draft.metadata.exactTitle.trim().replace(/\.$/, '') || topicCore;
+
+  const syncedAbstract = `This study investigated ${exactTitle} at ${site}. Persistent gaps in knowledge, practice consistency, and resource readiness continue to affect outcomes across comparable Kenyan health facilities. The objective was to determine socio-demographic characteristics, assess knowledge and practices, examine attitudes, and identify institutional factors influencing ${topicCore} at ${site}. A descriptive cross-sectional design was employed among a target population of N = ${popN}, with a locked sample size of n = ${sampleN} participants (strictly n < 100 and n ≤ N) recruited for data collection using a structured 20-item questionnaire. All ${sampleN} questionnaires were returned and analysed descriptively, yielding a 100.0% response rate. Leading findings showed ${topKnow ? `for knowledge, ${topKnow}` : 'variable knowledge levels'}${topPrac ? `; for practice, ${topPrac}` : ''}${topAtt ? `; for attitude, ${topAtt}` : ''}${topFactor ? `; and for key barriers, ${topFactor}` : ''}. The study concludes that targeted capacity building, consistent availability of job aids and supplies, and routine supervision are required to strengthen ${topicCore} at ${site}. It recommends regular staff sensitization, resource strengthening, and periodic monitoring informed by facility-level evidence.`;
+
+  const words = syncedAbstract.split(/\s+/).filter(Boolean);
+  const cappedAbstract = words.length > 340 ? `${words.slice(0, 339).join(' ')}.` : syncedAbstract;
+
+  const nextMeta = {
+    ...draft.metadata,
+    studyType: nextStudyType,
+    department: stripDepartmentPrefix(draft.metadata.department),
+    awardLevel: cleanAwardLevel(draft.metadata.awardLevel),
+    programmeFullName: stripProgrammePrefix(draft.metadata.programmeFullName),
+    targetPopulationN: popN,
+    calculatedSampleN: String(sampleN),
+  };
+
   return {
     ...draft,
-    metadata: {
-      ...draft.metadata,
-      studyType: nextStudyType,
-      calculatedSampleN: String(sampleN),
-    },
+    metadata: nextMeta,
+    abstract: cappedAbstract,
+    acknowledgement: draft.acknowledgement.trim() || getDefaultAcknowledgement(nextMeta),
     questionnaire,
     sections: merged,
     chapter4Tables: tables,
@@ -557,11 +625,15 @@ export function buildCompleteProposalFromTitle(
 ): DraftDocument {
   const exactTitle = rawTitle.trim() || draft.metadata.exactTitle.trim();
   const site = draft.metadata.studySite.trim() || 'the selected health facility';
-  const sampleN = getEffectiveSampleN(draft); // guaranteed < 100
-  const popN = draft.metadata.targetPopulationN.trim() || '120';
+  const popNum = Math.max(Number(draft.metadata.targetPopulationN) || 0, 120);
+  const popN = String(Math.round(popNum));
+  const sampleN = Math.min(getEffectiveSampleN({
+    ...draft,
+    metadata: { ...draft.metadata, targetPopulationN: popN },
+  }), popNum); // guaranteed < 100 AND <= N
   const cleanDept = stripDepartmentPrefix(draft.metadata.department);
-  const awardLabel = draft.metadata.awardLevel.trim() || '';
-  const progLabel = draft.metadata.programmeFullName.trim() || '';
+  const awardLabel = cleanAwardLevel(draft.metadata.awardLevel);
+  const progLabel = stripProgrammePrefix(draft.metadata.programmeFullName);
 
   const broadObjective = `To investigate ${exactTitle.replace(/\.$/, '').charAt(0).toLowerCase() + exactTitle.replace(/\.$/, '').slice(1)}.`;
   const specificObjectives = [
@@ -816,6 +888,7 @@ export function buildCompleteProposalFromTitle(
     ...baseDraftForQ,
     fileName: cleanFileName,
     abstract,
+    acknowledgement: draft.acknowledgement.trim() || getDefaultAcknowledgement(baseDraftForQ.metadata),
     keywords: draft.keywords.trim() || `${cleanDept || 'Healthcare'}, knowledge, practices, ${site}, KMTC`,
     abbreviations: defaultAbbreviations,
     definitions: defaultDefinitions,

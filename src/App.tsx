@@ -42,6 +42,7 @@ import {
   MetadataState,
 } from './types/kmtc';
 import {
+  cleanAwardLevel,
   cleanReferencesList,
   computeDocStats,
   computeMissingChecklist,
@@ -51,7 +52,9 @@ import {
   sanitizeExportFileName,
   stripDepartmentPrefix,
   stripForeignHeadingsFromProse,
+  stripProgrammePrefix,
   uid,
+  validateDraftForExport,
 } from './lib/kmtcRules';
 import {
   appendMissingChapter,
@@ -198,6 +201,12 @@ export default function App() {
 
   const handleQuickDownload = async () => {
     if (quickDownloading) return;
+    const validation = validateDraftForExport(activeDraft);
+    if (!validation.valid) {
+      setTab('download');
+      showToast(`Export blocked: fix ${validation.blockers.length} item(s) first`);
+      return;
+    }
     setQuickDownloading(true);
     try {
       const { blob, fileName } = await generateKmtcDocx(activeDraft, settings);
@@ -322,7 +331,7 @@ export default function App() {
     {
       id: 'dissertation',
       title: 'Full Project / Dissertation',
-      subtitle: 'Prelims + Ch 1–5 + Appendix I–V',
+      subtitle: 'Prelims + Ch 1–5 + Appendix I–VII',
       icon: GraduationCap,
       onClick: () => setModal('dissertation-mode'),
     },
@@ -847,8 +856,13 @@ export default function App() {
               }))
             }
             onExported={(label) => logActivity(`Exported ${label}`, 'exported')}
-            onOpenModal={(m) => openModalWithTab(m)}
+            onOpenModal={(m, nextTab) => openModalWithTab(m, nextTab)}
             onPrintPdf={() => {
+              const validation = validateDraftForExport(activeDraft);
+              if (!validation.valid) {
+                showToast(`PDF blocked: fix ${validation.blockers.length} item(s) first`);
+                return;
+              }
               const prevTitle = document.title;
               const pdfBaseName = sanitizeExportFileName(
                 activeDraft.fileName,
@@ -987,6 +1001,8 @@ export default function App() {
                   ...prev.metadata,
                   exactTitle: title,
                   department: stripDepartmentPrefix(prev.metadata.department),
+                  awardLevel: cleanAwardLevel(prev.metadata.awardLevel),
+                  programmeFullName: stripProgrammePrefix(prev.metadata.programmeFullName),
                 },
                 abstract: typeof payload.abstract === 'string' ? payload.abstract : prev.abstract,
                 keywords: typeof payload.keywords === 'string' ? payload.keywords : prev.keywords,
@@ -1195,16 +1211,9 @@ export default function App() {
         <AppendixModal
           draft={activeDraft}
           initialTab={modalTab}
-          onSave={(appendices, locationUpdate) => {
+          onSave={(appendices) => {
             updateActiveDraft((prev) => ({
               ...prev,
-              metadata: locationUpdate
-                ? {
-                    ...prev.metadata,
-                    studySite: locationUpdate.studySite || prev.metadata.studySite,
-                    campus: locationUpdate.campus || prev.metadata.campus,
-                  }
-                : prev.metadata,
               appendices,
               updatedAt: new Date().toISOString(),
             }));

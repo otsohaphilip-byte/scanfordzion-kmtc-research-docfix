@@ -7,6 +7,7 @@ import {
   getActiveChapters,
   getChapterHeading,
   getDeclarationStatement,
+  getDefaultAcknowledgement,
   getSubmissionStatement,
   parseApaReferenceSegments,
   sanitizeAndOrderSections,
@@ -82,13 +83,13 @@ export function generateKmtcDocHtml(draft: DraftDocument, settings: AppSettings)
       <p style="font-weight:bold;margin:18pt 0 6pt 0;">${escapeHtml(
         m.campus.trim() ? `${KMTC_INSTITUTION} — ${m.campus.trim()}` : KMTC_INSTITUTION
       )}</p>
-      <p style="margin:6pt 0 42pt 0;">${escapeHtml(formatDepartmentLabel(m.department, 'Department of [VERIFY: department]'))}</p>
+      <p style="margin:6pt 0 42pt 0;">${escapeHtml(formatDepartmentLabel(m.department, ''))}</p>
       <p style="max-width:420pt;margin:0 auto 42pt auto;line-height:135%;">${escapeHtml(getSubmissionStatement(m))}</p>
       <p style="font-weight:bold;margin-top:36pt;">${escapeHtml(displayYear)}</p>
     </div>
   `);
 
-  // DECLARATION (Roman i)
+  // DECLARATION (Roman i) — NO copyright notice anywhere
   parts.push(pageBreak);
   parts.push(`
     <h2 style="text-align:center;font-size:${fontPt + 1}pt;text-transform:uppercase;margin-bottom:18pt;">DECLARATION</h2>
@@ -102,9 +103,8 @@ export function generateKmtcDocHtml(draft: DraftDocument, settings: AppSettings)
     <p style="margin:2pt 0 2pt 18pt;font-weight:bold;">${escapeHtml(syncField(m.supervisor1Name, 'supervisor1Name'))}</p>
     <p style="margin:2pt 0 14pt 18pt;">${escapeHtml(syncField(m.supervisor1Dept || m.department, 'supervisor1Dept'))}</p>
     <p style="margin:12pt 0 4pt 0;">2. Signature: ________________________ &nbsp;&nbsp; Date: _______________</p>
-    <p style="margin:2pt 0 2pt 18pt;font-weight:bold;">${escapeHtml(syncField(m.supervisor2Name, 'supervisor2Name'))}</p>
-    <p style="margin:2pt 0 24pt 18pt;">${escapeHtml(syncField(m.supervisor2Dept || 'External Affiliation', 'supervisor2Dept'))}</p>
-    <p style="text-align:center;font-style:italic;margin-top:24pt;">© Copyright, ${escapeHtml(m.year || String(new Date().getFullYear()))}. ${escapeHtml(syncField(m.studentName, 'studentName'))}. All rights reserved.</p>
+    <p style="margin:2pt 0 2pt 18pt;font-weight:bold;">${escapeHtml(syncField(m.supervisor2Name, 'supervisor2Name', 'External Supervisor'))}</p>
+    <p style="margin:2pt 0 24pt 18pt;">${escapeHtml(syncField(m.supervisor2Dept, 'supervisor2Dept', 'External Affiliation'))}</p>
     ${footerLine(toRoman(rPage++))}
   `);
 
@@ -113,20 +113,18 @@ export function generateKmtcDocHtml(draft: DraftDocument, settings: AppSettings)
     parts.push(pageBreak);
     parts.push(`
       <h2 style="text-align:center;font-size:${fontPt + 1}pt;text-transform:uppercase;margin-bottom:16pt;">DEDICATION</h2>
-      ${formatParagraphs(draft.dedication.trim() || 'Dedication not yet entered (maximum 25 words).', align, true)}
+      ${formatParagraphs(draft.dedication.trim() || 'Dedicated to my family and peers for their encouragement throughout this academic journey.', align, true)}
       ${footerLine(toRoman(rPage++))}
     `);
   }
 
-  // ACKNOWLEDGEMENT
-  if (!isProposal || draft.acknowledgement.trim()) {
-    parts.push(pageBreak);
-    parts.push(`
-      <h2 style="text-align:center;font-size:${fontPt + 1}pt;text-transform:uppercase;margin-bottom:16pt;">ACKNOWLEDGEMENT</h2>
-      ${formatParagraphs(draft.acknowledgement.trim() || 'Acknowledgement not yet entered (maximum 200 words).', align, true)}
-      ${footerLine(toRoman(rPage++))}
-    `);
-  }
+  // ACKNOWLEDGEMENT — ONE short paragraph thanking ONLY the college/campus
+  parts.push(pageBreak);
+  parts.push(`
+    <h2 style="text-align:center;font-size:${fontPt + 1}pt;text-transform:uppercase;margin-bottom:16pt;">ACKNOWLEDGEMENT</h2>
+    ${formatParagraphs(draft.acknowledgement.trim() || getDefaultAcknowledgement(m), align, true)}
+    ${footerLine(toRoman(rPage++))}
+  `);
 
   // TABLE OF CONTENTS
   parts.push(pageBreak);
@@ -368,17 +366,93 @@ export function generateKmtcDocHtml(draft: DraftDocument, settings: AppSettings)
     `);
   }
 
+  // APPENDIX III: PARTICIPANT INFORMATION SHEET
+  if (draft.appendices.participantInfoSheet.trim()) {
+    parts.push(pageBreak);
+    parts.push(`
+      <h2 style="text-align:center;font-size:${fontPt + 1}pt;text-transform:uppercase;margin-bottom:12pt;">APPENDIX III: PARTICIPANT INFORMATION SHEET</h2>
+      ${formatParagraphs(draft.appendices.participantInfoSheet.trim(), align, false)}
+      ${footerLine('App. III')}
+    `);
+  }
+
+  // APPENDIX IV: INFORMED CONSENT FORM
+  if (draft.appendices.consentForm.trim()) {
+    parts.push(pageBreak);
+    parts.push(`
+      <h2 style="text-align:center;font-size:${fontPt + 1}pt;text-transform:uppercase;margin-bottom:12pt;">APPENDIX IV: INFORMED CONSENT FORM</h2>
+      ${formatParagraphs(draft.appendices.consentForm.trim(), align, false)}
+      ${footerLine('App. IV')}
+    `);
+  }
+
+  // APPENDIX V: DATA COLLECTION TOOL (QUESTIONNAIRE)
+  if (draft.questionnaire && draft.questionnaire.sections.length > 0) {
+    const qBody = draft.questionnaire.sections
+      .map(
+        (sec) => `
+        <h3 style="font-size:${fontPt}pt;font-weight:bold;margin:12pt 0 4pt 0;">Section ${escapeHtml(sec.code)}: ${escapeHtml(sec.title)}</h3>
+        ${sec.questions
+          .map(
+            (q, qi) => `
+            <p style="font-weight:bold;margin:6pt 0 2pt 0;">${qi + 1}. ${escapeHtml(q.text)}</p>
+            ${q.options.map((opt) => `<p style="margin:1pt 0 1pt 16pt;">[ &nbsp; ] ${escapeHtml(opt)}</p>`).join('')}
+          `
+          )
+          .join('')}
+      `
+      )
+      .join('\n');
+    parts.push(pageBreak);
+    parts.push(`
+      <h2 style="text-align:center;font-size:${fontPt + 1}pt;text-transform:uppercase;margin-bottom:10pt;">APPENDIX V: DATA COLLECTION TOOL (QUESTIONNAIRE)</h2>
+      <p style="font-weight:bold;margin:0 0 4pt 0;">${escapeHtml(draft.questionnaire.title)}</p>
+      ${
+        m.calculatedSampleN.trim()
+          ? `<p style="font-style:italic;color:${tocBlue};margin:0 0 6pt 0;">Locked Target Sample Size: n = ${escapeHtml(m.calculatedSampleN)}${m.targetPopulationN.trim() ? ` (from N = ${escapeHtml(m.targetPopulationN)})` : ''} — ${escapeHtml(m.sampleSizeFormula)}.</p>`
+          : ''
+      }
+      ${draft.questionnaire.instructions ? `<p style="font-style:italic;margin:0 0 10pt 0;">${escapeHtml(draft.questionnaire.instructions)}</p>` : ''}
+      ${qBody}
+      ${footerLine('App. V')}
+    `);
+  }
+
+  // APPENDIX VI: MAP OF THE STUDY AREA
   draft.appendices.studyAreaMaps.forEach((img, idx) => {
     const safeSrc = safeDataImage(img.dataUrl);
     if (!safeSrc) return;
     parts.push(pageBreak);
     parts.push(`
-      <h2 style="text-align:center;font-size:${fontPt + 1}pt;text-transform:uppercase;margin-bottom:12pt;">APPENDIX ${idx === 0 ? 'V' : idx + 5}: MAP OF THE STUDY AREA</h2>
+      <h2 style="text-align:center;font-size:${fontPt + 1}pt;text-transform:uppercase;margin-bottom:12pt;">${
+        draft.appendices.studyAreaMaps.length > 1
+          ? `APPENDIX VI (${idx + 1}): MAP OF THE STUDY AREA`
+          : 'APPENDIX VI: MAP OF THE STUDY AREA'
+      }</h2>
       <div style="text-align:center;">
         <img src="${safeSrc}" alt="${escapeHtml(img.fileName)}" style="max-width:14.5cm;max-height:17cm;width:auto;height:auto;" />
       </div>
-      <p style="text-align:center;font-style:italic;margin-top:8pt;">Map of ${escapeHtml(syncField(m.studySite, 'studySite'))}</p>
-      ${footerLine('App. V')}
+      <p style="text-align:center;font-style:italic;margin-top:8pt;">Map of ${escapeHtml(syncField(m.studySite, 'studySite', 'Study Site'))}</p>
+      ${footerLine('App. VI')}
+    `);
+  });
+
+  // APPENDIX VII: APPROVAL / AUTHORIZATION LETTER(S)
+  draft.appendices.approvalLetters.forEach((img, idx) => {
+    const safeSrc = safeDataImage(img.dataUrl);
+    if (!safeSrc) return;
+    parts.push(pageBreak);
+    parts.push(`
+      <h2 style="text-align:center;font-size:${fontPt + 1}pt;text-transform:uppercase;margin-bottom:12pt;">${
+        draft.appendices.approvalLetters.length > 1
+          ? `APPENDIX VII (${idx + 1}): APPROVAL / AUTHORIZATION LETTER`
+          : 'APPENDIX VII: APPROVAL / AUTHORIZATION LETTER'
+      }</h2>
+      <div style="text-align:center;">
+        <img src="${safeSrc}" alt="${escapeHtml(img.fileName)}" style="max-width:14.5cm;max-height:19cm;width:auto;height:auto;" />
+      </div>
+      <p style="text-align:center;font-style:italic;margin-top:8pt;">${escapeHtml(img.fileName)}</p>
+      ${footerLine('App. VII')}
     `);
   });
 

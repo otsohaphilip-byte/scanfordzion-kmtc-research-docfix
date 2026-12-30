@@ -11,6 +11,7 @@ export interface KVNamespaceLike {
 export interface CfEnv {
   DOCFIX_AUTH_KV?: KVNamespaceLike;
   GEMINI_API_KEY?: string;
+  GOOGLE_MAPS_API_KEY?: string;
   OWNER_PIN?: string;
   SESSION_SECRET?: string;
 }

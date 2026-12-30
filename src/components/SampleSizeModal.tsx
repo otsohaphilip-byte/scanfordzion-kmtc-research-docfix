@@ -46,7 +46,7 @@ export const SampleSizeModal: React.FC<SampleSizeModalProps> = ({
   return (
     <ModalShell
       title="Sample Size Calculator & Lock (Step 1 of 3)"
-      subtitle="Strictly n < 100 · Auto-adjusts & locks across Chapter 3, 20-item Questionnaire & Chapters 4–5"
+      subtitle="Strictly n < 100 & n ≤ N · Locked across Chapter 3, 20-item Questionnaire & Chapters 4–5"
       onClose={onClose}
       wide
       footer={
@@ -114,10 +114,10 @@ export const SampleSizeModal: React.FC<SampleSizeModalProps> = ({
         </div>
 
         <p className="text-xs text-[#655B5D]">
-          {formula === 'Yamane' && 'Yamane (1967): n = N / (1 + N × e²). Auto-adjusted to stay strictly below 100 (n < 100).'}
-          {formula === 'Fisher' && 'Fisher et al. (1998): n = Z²pq / d², with finite-population correction & strict n < 100 cap.'}
-          {formula === 'Cochran' && 'Cochran (1977): n₀ = Z²pq / e², with finite-population modification & strict n < 100 cap.'}
-          {formula === 'Manual' && 'Manual Override: lock an exact supervisor-approved sample size strictly below 100 (1–99) across Chapter 3, 20-item Questionnaire, and Chapters 4–5.'}
+          {formula === 'Yamane' && 'Yamane (1967): n = N / (1 + N × e²). Auto-adjusted to stay strictly n < 100 and n ≤ N.'}
+          {formula === 'Fisher' && 'Fisher et al. (1998): n = Z²pq / d², with finite-population correction & strict n < 100, n ≤ N cap.'}
+          {formula === 'Cochran' && 'Cochran (1977): n₀ = Z²pq / e², with finite-population modification & strict n < 100, n ≤ N cap.'}
+          {formula === 'Manual' && 'Manual Override: lock an exact supervisor-approved sample size strictly below 100 and ≤ N across Chapter 3, 20-item Questionnaire, and Chapters 4–5.'}
         </p>
 
         {recommendYamane && formula !== 'Yamane' && formula !== 'Manual' && (

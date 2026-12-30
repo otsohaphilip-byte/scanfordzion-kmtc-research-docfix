@@ -37,14 +37,63 @@ export function formatDepartmentLabel(dept: string | undefined | null, fallback 
 }
 
 /**
- * Strips raw internal parser/template artifacts (e.g., "ch1_intro", duplicate
- * heading numbers, stray bracketed placeholders) from prose and headings.
+ * Normalizes an award level (e.g. "Diploma in ..." -> "Diploma") so we never
+ * duplicate "Diploma in Diploma in ...".
+ */
+export function cleanAwardLevel(award: string | undefined | null): string {
+  let clean = String(award ?? '').replace(/\s+/g, ' ').trim();
+  clean = clean.replace(/\s+(?:in|of)\s+.*$/i, '').trim();
+  return clean;
+}
+
+/**
+ * Strips any redundant leading award prefix ("Diploma in ", "Higher Diploma in ",
+ * "Certificate in ", "Bachelor of ") from programmeFullName so cover/declaration
+ * statements never render "Diploma in Diploma in ...".
+ */
+export function stripProgrammePrefix(programme: string | undefined | null): string {
+  let clean = String(programme ?? '').replace(/\s+/g, ' ').trim();
+  let prev = '';
+  while (clean !== prev) {
+    prev = clean;
+    clean = clean
+      .replace(/^(?:higher\s+diploma|diploma|certificate|bachelor(?:'s)?(?:\s+of\s+science)?|degree)\s+(?:in|of)\s+/i, '')
+      .trim();
+  }
+  return clean;
+}
+
+/**
+ * Returns a single, non-duplicated award + programme string
+ * (e.g., "Diploma in Kenya Registered Community Health Nursing").
+ */
+export function formatAwardProgrammeLabel(
+  award: string | undefined | null,
+  programme: string | undefined | null,
+  fallback = 'the registered programme'
+): string {
+  const a = cleanAwardLevel(award);
+  const p = stripProgrammePrefix(programme);
+  if (a && p) return `${a} in ${p}`;
+  if (p) return p;
+  if (a) return a;
+  return fallback;
+}
+
+/**
+ * Strips raw internal parser/template artifacts (e.g., "ch1_intro", [VERIFY: ...],
+ * leaked copyright notices, markdown fences) from prose and headings.
  */
 export function stripRawArtifacts(text: string | undefined | null): string {
   if (!text) return '';
   return String(text)
     // Remove raw internal section keys like ch1_intro, ch2_lit_review, ch4_results
     .replace(/\bch[1-5]_[a-z0-9_]+\b/gi, '')
+    // Remove ALL [VERIFY: ...] placeholder tags
+    .replace(/\[VERIFY:[^\]]*\]/gi, '')
+    // Remove stray copyright notices
+    .replace(/(?:©|\(c\))\s*copyright[^\n]*/gi, '')
+    .replace(/\ball\s+rights\s+reserved\.?/gi, '')
     // Remove raw markdown code fences if leaked from pasted output
     .replace(/```[a-z]*\s*/gi, '')
     .replace(/```/g, '')
@@ -236,12 +285,43 @@ export function stripForeignHeadingsFromProse(content: string, chapter: number):
 
   for (const line of lines) {
     const trimmed = line.trim();
+    if (!trimmed) {
+      out.push('');
+      continue;
+    }
     // Ban standalone preliminary page headers inside chapters
     if (
-      /^(?:TABLE\s+OF\s+CONTENTS|LIST\s+OF\s+TABLES|LIST\s+OF\s+FIGURES|ABSTRACT|DECLARATION|DEDICATION|ACKNOWLEDGEMENT|ABBREVIATIONS,\s+ACRONYMS\s+AND\s+SYMBOLS|DEFINITION\s+OF\s+TERMS)\s*$/i.test(
+      /^(?:TABLE\s+OF\s+CONTENTS|LIST\s+OF\s+TABLES|LIST\s+OF\s+FIGURES|ABSTRACT|DECLARATION|DEDICATION|ACKNOWLEDGEMENT|ACKNOWLEDGEMENTS|ABBREVIATIONS,\s+ACRONYMS\s+AND\s+SYMBOLS|DEFINITION\s+OF\s+TERMS)\s*$/i.test(
         trimmed
       )
     ) {
+      continue;
+    }
+    // Ban pasted dotted TOC / LOT / LOF leader lines inside chapter prose (especially 1.1)
+    if (
+      /\.{3,}\s*(?:[ivx]{1,4}|\d{1,3})\s*$/i.test(trimmed) ||
+      /^(?:DECLARATION|DEDICATION|ACKNOWLEDGEMENT|TABLE\s+OF\s+CONTENTS|LIST\s+OF\s+TABLES|LIST\s+OF\s+FIGURES|ABSTRACT|CHAPTER\s+(?:ONE|TWO|THREE|FOUR|FIVE|\d+))\s+\.{2,}/i.test(
+        trimmed
+      )
+    ) {
+      continue;
+    }
+    // Ban pasted cover / declaration / signature / copyright lines bleeding into chapter prose
+    if (
+      /^(?:signature|sign|student\s+signature|supervisor\s+signature|admission\s+(?:no\.?|number)|registration\s+(?:no\.?|number))\s*[:\-_]/i.test(
+        trimmed
+      ) ||
+      /^_{4,}$/.test(trimmed) ||
+      /^(?:©|\(c\))\s*copyright\b/i.test(trimmed) ||
+      /^all\s+rights\s+reserved\.?$/i.test(trimmed) ||
+      /^a\s+research\s+(?:proposal|dissertation)\s+submitted\s+to\s+kenya\s+medical\s+training\s+college\b/i.test(
+        trimmed
+      )
+    ) {
+      continue;
+    }
+    // Ban standalone lowercase Roman page index markers pasted into prose
+    if (/^[ivx]{1,4}$/.test(trimmed) && chapter === 1) {
       continue;
     }
     // Ban a different chapter's top-level heading appearing inside this chapter
@@ -370,21 +450,34 @@ export function normalizeDraft(draft: DraftDocument): DraftDocument {
     ...createEmptyMetadata({ studyType }),
     ...(draft.metadata || {}),
     studyType,
-    department: stripDepartmentPrefix(draft.metadata?.department),
-    supervisor1Dept: stripDepartmentPrefix(draft.metadata?.supervisor1Dept),
-    supervisor2Dept: stripDepartmentPrefix(draft.metadata?.supervisor2Dept),
+    studentName: stripRawArtifacts(draft.metadata?.studentName),
+    admissionNumber: stripRawArtifacts(draft.metadata?.admissionNumber),
+    campus: stripRawArtifacts(draft.metadata?.campus),
+    department: stripDepartmentPrefix(stripRawArtifacts(draft.metadata?.department)),
+    awardLevel: cleanAwardLevel(stripRawArtifacts(draft.metadata?.awardLevel)),
+    programmeFullName: stripProgrammePrefix(stripRawArtifacts(draft.metadata?.programmeFullName)),
+    studySite: stripRawArtifacts(draft.metadata?.studySite),
+    supervisor1Name: stripRawArtifacts(draft.metadata?.supervisor1Name),
+    supervisor1Dept: stripDepartmentPrefix(stripRawArtifacts(draft.metadata?.supervisor1Dept)),
+    supervisor2Name: stripRawArtifacts(draft.metadata?.supervisor2Name),
+    supervisor2Dept: stripDepartmentPrefix(stripRawArtifacts(draft.metadata?.supervisor2Dept)),
     exactTitle: stripRawArtifacts(draft.metadata?.exactTitle),
   };
 
   // Deduplicate references A-Z cleanly
   const { cleaned: dedupRefs } = cleanReferencesList(Array.isArray(draft.references) ? draft.references : []);
 
+  const rawAck = stripRawArtifacts(draft.acknowledgement)
+    .replace(/_{2,}/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
   return {
     ...draft,
     metadata: cleanMeta,
     abstract: stripRawArtifacts(draft.abstract).replace(/\s*\n+\s*/g, ' ').trim(),
     dedication: stripRawArtifacts(draft.dedication),
-    acknowledgement: stripRawArtifacts(draft.acknowledgement),
+    acknowledgement: rawAck || getDefaultAcknowledgement(cleanMeta),
     sections: sanitizeAndOrderSections(Array.isArray(draft.sections) ? draft.sections : [], studyType),
     references: dedupRefs,
     appendices: {
@@ -394,13 +487,13 @@ export function normalizeDraft(draft: DraftDocument): DraftDocument {
           ? draft.appendices.workPlanColumns
           : ['Month 1', 'Month 2', 'Month 3', 'Month 4', 'Month 5', 'Month 6'],
       workPlanRows: Array.isArray(draft.appendices?.workPlanRows) ? draft.appendices.workPlanRows : [],
-      workPlanNotes: draft.appendices?.workPlanNotes,
+      workPlanNotes: stripRawArtifacts(draft.appendices?.workPlanNotes) || undefined,
       uploadedWorkPlanTable: draft.appendices?.uploadedWorkPlanTable,
       budgetTitle: draft.appendices?.budgetTitle || 'Appendix II: Estimated Budget',
       budgetRows: Array.isArray(draft.appendices?.budgetRows) ? draft.appendices.budgetRows : [],
       uploadedBudgetTable: draft.appendices?.uploadedBudgetTable,
-      participantInfoSheet: draft.appendices?.participantInfoSheet || '',
-      consentForm: draft.appendices?.consentForm || '',
+      participantInfoSheet: stripRawArtifacts(draft.appendices?.participantInfoSheet || ''),
+      consentForm: stripRawArtifacts(draft.appendices?.consentForm || ''),
       approvalLetters: Array.isArray(draft.appendices?.approvalLetters) ? draft.appendices.approvalLetters : [],
       studyAreaMaps: Array.isArray(draft.appendices?.studyAreaMaps) ? draft.appendices.studyAreaMaps : [],
     },
@@ -460,9 +553,20 @@ export function createEmptyDraft(
   };
 }
 
-export function syncField(value: string | undefined | null, fieldLabel: string): string {
-  const cleaned = (value ?? '').trim();
-  return cleaned.length > 0 ? cleaned : `[VERIFY: ${fieldLabel}]`;
+export function syncField(value: string | undefined | null, _fieldLabel?: string, fallback = ''): string {
+  const cleaned = stripRawArtifacts(value ?? '').trim();
+  return cleaned.length > 0 ? cleaned : fallback;
+}
+
+/**
+ * Default KMTC Acknowledgement: ONE short, simple paragraph thanking ONLY
+ * the college/campus for academic support. ZERO supervisor mentions, ZERO
+ * blank dashes (____), and ZERO fill-in names or extra places.
+ */
+export function getDefaultAcknowledgement(meta: MetadataState): string {
+  const rawCampus = (meta.campus || '').trim().replace(/^KMTC\s+/i, '').replace(/\s*campus$/i, '').trim();
+  const institution = rawCampus ? `${KMTC_INSTITUTION}, ${rawCampus} Campus` : KMTC_INSTITUTION;
+  return `I acknowledge ${institution} for the academic support, learning resources, and guidance provided throughout the development of this study.`;
 }
 
 export function countWords(text: string | undefined | null): number {
@@ -496,19 +600,23 @@ export function isUnverifiedReference(ref: string): boolean {
 }
 
 export function getSubmissionStatement(meta: MetadataState): string {
-  const award = syncField(meta.awardLevel, 'awardLevel');
-  const prog = syncField(meta.programmeFullName, 'programmeFullName');
+  const awardProg = formatAwardProgrammeLabel(
+    meta.awardLevel,
+    meta.programmeFullName,
+    'the registered programme'
+  );
   if (meta.studyType === 'Dissertation') {
-    return `A research dissertation submitted to ${KMTC_INSTITUTION} for the award of ${award} in ${prog}.`;
+    return `A research dissertation submitted to ${KMTC_INSTITUTION} for the award of ${awardProg}.`;
   }
   if (meta.studyType === 'Case Study') {
-    return `A case study submitted to ${KMTC_INSTITUTION} for the award of ${award} in ${prog}.`;
+    return `A case study submitted to ${KMTC_INSTITUTION} for the award of ${awardProg}.`;
   }
-  return `A research proposal submitted to ${KMTC_INSTITUTION} in partial fulfilment of the requirements for the award of ${award} in ${prog}.`;
+  return `A research proposal submitted to ${KMTC_INSTITUTION} in partial fulfilment of the requirements for the award of ${awardProg}.`;
 }
 
 export function getDeclarationStatement(meta: MetadataState): string {
-  const award = meta.awardLevel?.trim() ? meta.awardLevel.trim().toLowerCase() : '[VERIFY: awardLevel]';
+  const awardClean = cleanAwardLevel(meta.awardLevel);
+  const award = awardClean ? awardClean.toLowerCase() : 'diploma or certificate';
   const label =
     meta.studyType === 'Dissertation'
       ? 'dissertation'
@@ -566,21 +674,29 @@ export function calculateSampleSize(
   const q = Number((1 - p).toFixed(4));
   const z = Number(zInput) || 1.96;
 
+  // Hard ceiling: strictly n < 100 AND n <= N whenever N > 0
+  const maxAllowed = N !== null && N > 0 ? Math.min(99, N) : 99;
+
   if (formula === 'Manual') {
     const rawManual = Math.max(0, Math.round(Number(manualSampleInput) || 0));
-    const capped = rawManual >= 100;
-    const manualN = capped ? 99 : rawManual;
+    const cappedForN = N !== null && N > 0 && rawManual > N;
+    const cappedFor100 = rawManual >= 100;
+    const capped = cappedForN || cappedFor100;
+    const manualN = capped ? maxAllowed : rawManual;
+    const capReason = cappedForN
+      ? `cannot exceed target population N = ${N}`
+      : `must stay strictly below 100 (n < 100)`;
     const stepsText =
       manualN > 0
         ? [
             `Manual sample size specification (supervisor-approved / purposive or census lock):`,
             N ? `Target population: N = ${N}.` : 'Target population: as documented in Chapter 3.3.',
             capped
-              ? `Entered value ${rawManual} adjusted to n = 99 to comply with the required n < 100 project limit.`
+              ? `Entered value ${rawManual} adjusted to n = ${manualN} because sample size ${capReason}.`
               : `Locked sample size: n = ${manualN} participants.`,
-            `Justification: This sample size (n < 100) is locked and maintained consistently across the Abstract, Chapter 3, the 20-item questionnaire, Chapters 4–5, and Appendices.`,
+            `Justification: This sample size (n < 100${N ? `, n ≤ N = ${N}` : ''}) is locked and maintained consistently across the Abstract, Chapter 3, the 20-item questionnaire, Chapters 4–5, and Appendices.`,
           ].join('\n')
-        : 'Enter a manual sample size (strictly below 100, e.g., 60) to lock it across Chapter 3, the 20-item Questionnaire, and Chapters 4–5.';
+        : `Enter a manual sample size (strictly below 100${N ? ` and ≤ N = ${N}` : ''}) to lock it across Chapter 3, the 20-item Questionnaire, and Chapters 4–5.`;
     return {
       formula: 'Manual',
       N,
@@ -592,7 +708,7 @@ export function calculateSampleSize(
       usedFpc: capped,
       stepsText,
       warning: capped
-        ? `Manual sample capped to n = 99 (strictly n < 100 required).`
+        ? `Manual sample adjusted to n = ${manualN} (${capReason}).`
         : manualN > 0 && manualN < 30
         ? 'Manual sample n < 30 locked. Confirm justification (e.g., census or focused study) with your supervisor.'
         : undefined,
@@ -601,10 +717,13 @@ export function calculateSampleSize(
 
   const enforceUnder100 = (rawCalculated: number): { nFinal: number; adjusted: boolean; note: string } => {
     const rounded = Math.ceil(rawCalculated);
-    if (rounded < 100) return { nFinal: rounded, adjusted: false, note: '' };
-    // Compute practical precision-adjusted finite sample strictly below 100 (target range 80–99)
-    const adjustedN = N !== null && N > 0 && N < 100 ? Math.max(1, N) : 96;
-    const note = `Practical adjustment (n < 100 requirement): Initial calculated figure n = ${rounded} exceeds 99; applying finite-study precision adjustment yields a feasible locked sample of n = ${adjustedN} participants (< 100) synced across Chapter 3, the 20-item questionnaire, and Chapters 4–5.`;
+    if (rounded <= maxAllowed) return { nFinal: rounded, adjusted: false, note: '' };
+    const adjustedN = N !== null && N > 0 && N < 100 ? Math.max(1, N) : Math.min(96, maxAllowed);
+    const reason =
+      N !== null && N > 0 && rounded > N
+        ? `exceeds target population N = ${N}`
+        : `exceeds the n < 100 ceiling`;
+    const note = `Practical adjustment (n < 100 & n ≤ N requirement): Initial calculated figure n = ${rounded} ${reason}; applying finite-study precision adjustment yields a feasible locked sample of n = ${adjustedN} participants synced across Chapter 3, the 20-item questionnaire, and Chapters 4–5.`;
     return { nFinal: adjustedN, adjusted: true, note };
   };
 
@@ -1207,12 +1326,28 @@ export function computeMissingChecklist(draft: DraftDocument): ChecklistItem[] {
     },
     {
       id: 'sample_size',
-      label: 'Chapter 3 Sample Size Lock (n & N)',
-      detail:
-        m.calculatedSampleN.trim()
-          ? `${m.sampleSizeFormula}: ${m.targetPopulationN ? `N = ${m.targetPopulationN}, ` : ''}n = ${m.calculatedSampleN}`
-          : 'Compute or manually lock n (Yamane, Fisher, Cochran, or Manual override).',
-      resolved: Boolean(m.calculatedSampleN.trim()),
+      label: 'Chapter 3 Sample Size Lock (n < 100 & n ≤ N)',
+      detail: (() => {
+        const nVal = Number(m.calculatedSampleN);
+        const popVal = Number(m.targetPopulationN);
+        if (!m.calculatedSampleN.trim()) {
+          return 'Compute or manually lock n (Yamane, Fisher, Cochran, or Manual override).';
+        }
+        if (Number.isFinite(nVal) && nVal >= 100) {
+          return `n = ${nVal} exceeds required limit (must be < 100).`;
+        }
+        if (Number.isFinite(popVal) && popVal > 0 && Number.isFinite(nVal) && nVal > popVal) {
+          return `n = ${nVal} exceeds target population N = ${popVal} (n must be ≤ N).`;
+        }
+        return `${m.sampleSizeFormula}: ${m.targetPopulationN ? `N = ${m.targetPopulationN}, ` : ''}n = ${m.calculatedSampleN}`;
+      })(),
+      resolved: (() => {
+        const nVal = Number(m.calculatedSampleN);
+        const popVal = Number(m.targetPopulationN);
+        if (!Number.isFinite(nVal) || nVal < 1 || nVal >= 100) return false;
+        if (Number.isFinite(popVal) && popVal > 0 && nVal > popVal) return false;
+        return true;
+      })(),
       actionModal: 'sample-calc',
       severity: 'required',
     },
@@ -1281,7 +1416,7 @@ export function computeMissingChecklist(draft: DraftDocument): ChecklistItem[] {
       detail:
         draft.appendices.studyAreaMaps.length > 0
           ? `${draft.appendices.studyAreaMaps.length} map screenshot(s) uploaded`
-          : 'Upload/crop a Study Area Map image into Appendix V.',
+          : 'Upload/crop a Study Area Map image into Appendix VI.',
       resolved: draft.appendices.studyAreaMaps.length > 0,
       actionModal: 'appendix',
       actionTab: 'images',
@@ -1373,3 +1508,255 @@ export function exportQuestionnaireGoogleFormsText(q: NonNullable<DraftDocument[
   }
   return out.join('\n');
 }
+
+export interface ExportValidationIssue {
+  id: string;
+  category: 'metadata' | 'content' | 'numbering' | 'tag' | 'copyright' | 'sample';
+  label: string;
+  detail: string;
+  actionModal?: ChecklistItem['actionModal'];
+  actionTab?: string;
+}
+
+/**
+ * HARD VALIDATION BEFORE EXPORT (.docx, .doc, PDF).
+ * Blocks export if ANY required section/metadata is missing, ANY [VERIFY: ...] tag
+ * remains, copyright text exists, TOC/body numbering mismatches/duplicates exist,
+ * raw parser tags remain, Abstract > 350 words, References > 10, or n > N / n >= 100.
+ */
+export function validateDraftForExport(draft: DraftDocument): {
+  valid: boolean;
+  blockers: ExportValidationIssue[];
+} {
+  const blockers: ExportValidationIssue[] = [];
+  const m = draft.metadata;
+  const activeChapters = getActiveChapters(m.studyType);
+  const cleanSections = sanitizeAndOrderSections(draft.sections, m.studyType);
+
+  // 1. Required metadata fields
+  const missingMeta: string[] = [];
+  if (!m.exactTitle.trim()) missingMeta.push('Research Title');
+  if (!m.studentName.trim()) missingMeta.push('Student Name');
+  if (!m.admissionNumber.trim()) missingMeta.push('Admission Number');
+  if (!m.department.trim()) missingMeta.push('Department');
+  if (!m.awardLevel.trim()) missingMeta.push('Award Level');
+  if (!m.programmeFullName.trim()) missingMeta.push('Programme Full Name');
+  if (!m.studySite.trim()) missingMeta.push('Study Site');
+  if (missingMeta.length > 0) {
+    blockers.push({
+      id: 'missing_metadata',
+      category: 'metadata',
+      label: `Missing required cover details (${missingMeta.length})`,
+      detail: `Complete before export: ${missingMeta.join(', ')}.`,
+      actionModal: 'metadata',
+    });
+  }
+
+  // 2. Sample size strict rules (1 <= n < 100 AND n <= N when N > 0)
+  const nVal = Number(m.calculatedSampleN);
+  const popVal = Number(m.targetPopulationN);
+  if (!m.calculatedSampleN.trim() || !Number.isFinite(nVal) || nVal < 1) {
+    blockers.push({
+      id: 'missing_sample_size',
+      category: 'sample',
+      label: 'Locked sample size (n) is missing',
+      detail: 'Lock a valid sample size in Chapter 3 (strictly n < 100 and n ≤ N).',
+      actionModal: 'sample-calc',
+    });
+  } else {
+    if (nVal >= 100) {
+      blockers.push({
+        id: 'sample_over_100',
+        category: 'sample',
+        label: `Sample size n = ${nVal} exceeds limit`,
+        detail: 'KMTC DocFix requires strictly n < 100. Adjust sample size before export.',
+        actionModal: 'sample-calc',
+      });
+    }
+    if (Number.isFinite(popVal) && popVal > 0 && nVal > popVal) {
+      blockers.push({
+        id: 'sample_exceeds_pop',
+        category: 'sample',
+        label: `Sample size n = ${nVal} exceeds N = ${popVal}`,
+        detail: 'Sample size (n) cannot be greater than target population (N). Recalculate in Sample Size Lock.',
+        actionModal: 'sample-calc',
+      });
+    }
+  }
+
+  // 3. Abstract & keywords & Acknowledgement
+  const absWords = countWords(draft.abstract);
+  if (absWords === 0) {
+    blockers.push({
+      id: 'missing_abstract',
+      category: 'content',
+      label: 'Abstract is empty',
+      detail: 'Add a single-spaced unparagraphed Abstract (≤350 words) before exporting.',
+    });
+  } else if (absWords > 350) {
+    blockers.push({
+      id: 'abstract_too_long',
+      category: 'content',
+      label: `Abstract exceeds 350 words (${absWords})`,
+      detail: 'Shorten Abstract to 350 words or fewer to meet KMTC guidelines.',
+    });
+  }
+  if (!draft.keywords.trim()) {
+    blockers.push({
+      id: 'missing_keywords',
+      category: 'content',
+      label: 'Keywords missing below Abstract',
+      detail: 'Provide 3–8 comma-separated keywords on the Abstract page.',
+    });
+  }
+  if (/_{3,}/.test(draft.acknowledgement || '')) {
+    blockers.push({
+      id: 'ack_blank_dashes',
+      category: 'content',
+      label: 'Blank dashes found in Acknowledgement',
+      detail: 'Acknowledgement must be one clean paragraph thanking only the college/campus with no blank dashes (____).',
+      actionModal: 'dissertation-mode',
+    });
+  }
+
+  // 4. Required active chapter content
+  for (const ch of activeChapters) {
+    const hasProse = cleanSections.some((s) => s.chapter === ch && s.content.trim().length > 0);
+    const hasCh4Tables = ch === 4 && draft.chapter4Tables.length > 0;
+    if (!hasProse && !hasCh4Tables) {
+      blockers.push({
+        id: `missing_chapter_${ch}`,
+        category: 'content',
+        label: `Chapter ${ch} has no content`,
+        detail: `Write or generate Chapter ${ch} before exporting the ${m.studyType}.`,
+        actionModal: ch === 4 ? 'chapter4' : 'chapter-builder',
+      });
+    }
+  }
+
+  // 5. References (1–10 required)
+  if (draft.references.length === 0) {
+    blockers.push({
+      id: 'missing_refs',
+      category: 'content',
+      label: 'References list is empty',
+      detail: 'Add 1–10 verifiable APA 7th references sorted A–Z.',
+      actionModal: 'references',
+    });
+  } else if (draft.references.length > MAX_APA_REFERENCES) {
+    blockers.push({
+      id: 'too_many_refs',
+      category: 'content',
+      label: `References exceed maximum of 10 (${draft.references.length})`,
+      detail: 'Clean & cap APA references to 10 most relevant sources.',
+      actionModal: 'references',
+    });
+  }
+
+  // 6. Scan entire document text for banned [VERIFY: ...], copyright text, or raw code tags
+  const scanChunks: Array<{ where: string; text: string }> = [
+    { where: 'Cover Metadata', text: [m.exactTitle, m.studentName, m.admissionNumber, m.department, m.awardLevel, m.programmeFullName, m.studySite, m.campus, m.supervisor1Name, m.supervisor2Name].join(' ') },
+    { where: 'Abstract / Prelims', text: [draft.abstract, draft.keywords, draft.dedication, draft.acknowledgement].join(' ') },
+    { where: 'References', text: draft.references.join('\n') },
+    { where: 'Appendices', text: [draft.appendices.participantInfoSheet, draft.appendices.consentForm, draft.appendices.workPlanNotes || ''].join('\n') },
+    ...draft.sections.map((s) => ({ where: `Section ${s.number}`, text: `${s.heading}\n${s.content}` })),
+    ...draft.chapter4Tables.map((t) => ({ where: `Table ${t.number}`, text: `${t.title}\n${t.figureCaption}\n${t.narrative}` })),
+  ];
+
+  const verifyHits: string[] = [];
+  const copyrightHits: string[] = [];
+  const rawTagHits: string[] = [];
+
+  for (const chunk of scanChunks) {
+    if (/\[verify\s*:/i.test(chunk.text)) verifyHits.push(chunk.where);
+    if (/(?:©|\(c\))\s*copyright\b|\ball\s+rights\s+reserved\b/i.test(chunk.text)) copyrightHits.push(chunk.where);
+    if (/\bch[1-5]_[a-z0-9_]+\b/i.test(chunk.text)) rawTagHits.push(chunk.where);
+  }
+
+  if (verifyHits.length > 0) {
+    blockers.push({
+      id: 'verify_tags_remaining',
+      category: 'tag',
+      label: '[VERIFY: ...] placeholder tag(s) remain',
+      detail: `Remove placeholder tag(s) in: ${verifyHits.slice(0, 4).join(', ')}${verifyHits.length > 4 ? ` (+${verifyHits.length - 4} more)` : ''}.`,
+    });
+  }
+  if (copyrightHits.length > 0) {
+    blockers.push({
+      id: 'copyright_text_found',
+      category: 'copyright',
+      label: 'Banned copyright notice detected',
+      detail: `Remove "© Copyright / All rights reserved" text from: ${copyrightHits.slice(0, 3).join(', ')}.`,
+    });
+  }
+  if (rawTagHits.length > 0) {
+    blockers.push({
+      id: 'raw_tags_found',
+      category: 'tag',
+      label: 'Raw internal tag(s) remain',
+      detail: `Remove stray parser tag(s) (e.g., ch1_intro) in: ${rawTagHits.slice(0, 3).join(', ')}.`,
+    });
+  }
+
+  // 7. Strict TOC / body numbering integrity & duplicate/foreign heading checks
+  const seenNumByCh = new Map<string, number>();
+  const numIssues: string[] = [];
+  for (const s of draft.sections) {
+    const ch = Number(s.chapter);
+    if (!activeChapters.includes(ch)) continue;
+    const rawNum = String(s.number || '').trim();
+    if (!rawNum.startsWith(`${ch}.`)) {
+      numIssues.push(`${rawNum || '(unnumbered)'} inside Chapter ${ch}`);
+    }
+    const key = `${ch}:${rawNum}`;
+    seenNumByCh.set(key, (seenNumByCh.get(key) ?? 0) + 1);
+    if (/^(\d+(?:\.\d+)+)\s+\1\b/.test(s.heading.trim())) {
+      numIssues.push(`Duplicate number prefix "${s.heading.trim().slice(0, 28)}"`);
+    }
+    if (/(?:^|\n)\s*(?:TABLE\s+OF\s+CONTENTS|LIST\s+OF\s+TABLES|LIST\s+OF\s+FIGURES|ABSTRACT)\s*(?:\n|$)/i.test(s.content || '')) {
+      numIssues.push(`Banned prelim header inside Section ${rawNum}`);
+    }
+  }
+  for (const [k, count] of seenNumByCh.entries()) {
+    if (count > 1) numIssues.push(`Duplicate section ${k} (${count}x)`);
+  }
+
+  // Ensure Table of Contents appears ONCE only and matches active chapters
+  const toc = buildDynamicTOC(draft);
+  const tocHeaderCount = toc.filter((t) => t.label === 'TABLE OF CONTENTS').length;
+  if (tocHeaderCount !== 1) {
+    numIssues.push(`Table of Contents count is ${tocHeaderCount} (must be exactly 1)`);
+  }
+  for (const ch of activeChapters) {
+    const chHeading = getChapterHeading(ch, m.studyType);
+    const hasInToc = toc.some((t) => t.label === chHeading);
+    if (!hasInToc) numIssues.push(`Chapter ${ch} missing from Table of Contents`);
+  }
+
+  if (numIssues.length > 0) {
+    blockers.push({
+      id: 'numbering_mismatch',
+      category: 'numbering',
+      label: `TOC / Chapter numbering issue (${numIssues.length})`,
+      detail: numIssues.slice(0, 3).join('; ') + (numIssues.length > 3 ? ` (+${numIssues.length - 3} more)` : ''),
+      actionModal: 'chapter-builder',
+    });
+  }
+
+  // 8. Duplicate programme words check
+  if (/\b(diploma|higher\s+diploma|certificate)\s+in\s+\1\s+in\b/i.test(`${m.awardLevel} in ${m.programmeFullName}`)) {
+    blockers.push({
+      id: 'dup_programme_prefix',
+      category: 'metadata',
+      label: 'Duplicate award prefix in Programme name',
+      detail: 'Remove repeated "Diploma in Diploma in ..." text in Edit Details.',
+      actionModal: 'metadata',
+    });
+  }
+
+  return {
+    valid: blockers.length === 0,
+    blockers,
+  };
+}
+

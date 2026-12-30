@@ -13,7 +13,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { Download, Eye, EyeOff, FileText, Loader2, PencilLine, Printer } from 'lucide-react';
+import { AlertCircle, Download, Eye, EyeOff, FileText, Loader2, PencilLine, Printer } from 'lucide-react';
 import { ActiveModal, AppSettings, DraftDocument } from '../types/kmtc';
 import {
   KMTC_INSTITUTION,
@@ -24,11 +24,13 @@ import {
   getActiveChapters,
   getChapterHeading,
   getDeclarationStatement,
+  getDefaultAcknowledgement,
   getSubmissionStatement,
   parseApaReferenceSegments,
   sanitizeAndOrderSections,
   sanitizeExportFileName,
   toRoman,
+  validateDraftForExport,
 } from '../lib/kmtcRules';
 import { generateKmtcDocx } from '../lib/docxExport';
 import { generateKmtcDocHtml } from '../lib/docExport';
@@ -60,6 +62,7 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
 }) => {
   const [exporting, setExporting] = useState<'docx' | 'doc' | null>(null);
   const [exportNote, setExportNote] = useState('');
+  const [showBlockers, setShowBlockers] = useState(false);
 
   const m = draft.metadata;
   const isProposal = m.studyType === 'Proposal';
@@ -72,6 +75,7 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
   const displayYear = m.submissionDate.trim() || m.year || String(new Date().getFullYear());
   const abstractWords = countWords(draft.abstract);
   const previewDocxName = sanitizeExportFileName(draft.fileName, m.exactTitle, m.studyType, 'docx');
+  const exportValidation = validateDraftForExport(draft);
   const budgetTotal = draft.appendices.budgetRows.reduce(
     (sum, r) => sum + (Number(r.unitCost) || 0) * (Number(r.quantity) || 0),
     0
@@ -98,7 +102,18 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
     URL.revokeObjectURL(url);
   };
 
+  const ensureValidBeforeExport = (): boolean => {
+    if (!exportValidation.valid) {
+      setShowBlockers(true);
+      setExportNote(`Export blocked: fix ${exportValidation.blockers.length} item(s) listed below.`);
+      return false;
+    }
+    setShowBlockers(false);
+    return true;
+  };
+
   const handleExportDocx = async () => {
+    if (!ensureValidBeforeExport()) return;
     setExporting('docx');
     setExportNote('');
     try {
@@ -114,6 +129,7 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
   };
 
   const handleExportDoc = () => {
+    if (!ensureValidBeforeExport()) return;
     setExporting('doc');
     setExportNote('');
     try {
@@ -129,6 +145,7 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
   };
 
   const handlePrintPdf = () => {
+    if (!ensureValidBeforeExport()) return;
     const prevTitle = document.title;
     const pdfBaseName = previewDocxName.replace(/\.docx$/i, '');
     const runPrint = () => {
@@ -258,7 +275,42 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
             : 'Compact / Edit View — tap any box below to edit your live draft directly, then tap the Eye button for WPS Sheet View.'}
         </p>
         {exportNote && (
-          <p className="mt-1 text-[11px] font-semibold text-emerald-700">{exportNote}</p>
+          <p className={`mt-1 text-[11px] font-semibold ${exportValidation.valid ? 'text-emerald-700' : 'text-red-700'}`}>
+            {exportNote}
+          </p>
+        )}
+        {showBlockers && !exportValidation.valid && (
+          <div className="mt-2.5 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-900 space-y-1.5">
+            <div className="flex items-center justify-between gap-2 font-bold">
+              <span className="flex items-center gap-1.5">
+                <AlertCircle className="h-4 w-4 text-red-700" />
+                Export Blocked ({exportValidation.blockers.length} issue{exportValidation.blockers.length > 1 ? 's' : ''})
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowBlockers(false)}
+                className="text-[11px] font-semibold text-red-700 underline"
+              >
+                Hide
+              </button>
+            </div>
+            <ul className="space-y-1">
+              {exportValidation.blockers.map((b) => (
+                <li key={b.id} className="flex flex-wrap items-center justify-between gap-2">
+                  <span><strong>{b.label}:</strong> {b.detail}</span>
+                  {b.actionModal && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenModal(b.actionModal!, b.actionTab)}
+                      className="rounded-md bg-[#6D1B2A] px-2 py-0.5 text-[10px] font-semibold text-white"
+                    >
+                      Fix
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
         )}
       </div>
 
@@ -454,9 +506,6 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
               <p className="pl-4 font-bold">{renderField(m.supervisor2Name, 'Second supervisor name')}</p>
               <p className="pl-4">{m.supervisor2Dept.trim() || 'External Affiliation'}</p>
             </div>
-            <p className="mt-10 text-center italic">
-              © Copyright, {m.year || new Date().getFullYear()}. {m.studentName.trim() || 'Student Name'}. All rights reserved.
-            </p>
             <PageFooter label={toRoman(rPage++)} />
           </div>
 
@@ -478,23 +527,14 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
             </div>
           )}
 
-          {(!isProposal || draft.acknowledgement.trim()) && (
-            <div className={sheetClass}>
-              <h2 className="mb-5 text-center text-[13pt] font-bold uppercase">ACKNOWLEDGEMENT</h2>
-              <p className={`leading-[2] ${alignClass}`}>
-                {draft.acknowledgement.trim() || (
-                  <button
-                    type="button"
-                    onClick={() => onOpenModal('dissertation-mode')}
-                    className="no-print text-xs font-sans text-[#6D1B2A] underline"
-                  >
-                    Tap to add acknowledgement (max 200 words)
-                  </button>
-                )}
-              </p>
-              <PageFooter label={toRoman(rPage++)} />
-            </div>
-          )}
+          {/* Acknowledgement — ONE short paragraph thanking ONLY the college/campus */}
+          <div className={sheetClass}>
+            <h2 className="mb-5 text-center text-[13pt] font-bold uppercase">ACKNOWLEDGEMENT</h2>
+            <p className={`leading-[2] ${alignClass}`}>
+              {draft.acknowledgement.trim() || getDefaultAcknowledgement(m)}
+            </p>
+            <PageFooter label={toRoman(rPage++)} />
+          </div>
 
           {/* Table of Contents */}
           <div className={sheetClass}>
@@ -871,11 +911,11 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
             </div>
           )}
 
-          {/* Appendix: Data Collection Tool (All 20 Questionnaire Items rendered immediately) */}
+          {/* Appendix V: Data Collection Tool (All 20 Questionnaire Items rendered immediately) */}
           {draft.questionnaire && draft.questionnaire.sections.length > 0 && (
             <div className={sheetClass}>
               <h2 className="mb-3 text-center text-[13pt] font-bold uppercase">
-                APPENDIX: DATA COLLECTION TOOL (QUESTIONNAIRE)
+                APPENDIX V: DATA COLLECTION TOOL (QUESTIONNAIRE)
               </h2>
               <p className="mb-1 font-bold">{draft.questionnaire.title}</p>
               {draft.metadata.calculatedSampleN.trim() && (
@@ -907,15 +947,17 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
                   </div>
                 ))}
               </div>
-              <PageFooter label="App. Q" />
+              <PageFooter label="App. V" />
             </div>
           )}
 
-          {/* Study Area Maps (bounded <= 15.2 cm, eager rendering) */}
+          {/* Appendix VI: Study Area Maps (bounded <= 15.2 cm, eager rendering) */}
           {draft.appendices.studyAreaMaps.map((mapImg, i) => (
             <div key={`map-${i}`} className={sheetClass}>
               <h2 className="mb-4 text-center text-[13pt] font-bold uppercase">
-                APPENDIX {i === 0 ? 'V' : i + 5}: MAP OF THE STUDY AREA
+                {draft.appendices.studyAreaMaps.length > 1
+                  ? `APPENDIX VI (${i + 1}): MAP OF THE STUDY AREA`
+                  : 'APPENDIX VI: MAP OF THE STUDY AREA'}
               </h2>
               <img
                 src={mapImg.dataUrl}
@@ -927,15 +969,17 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
               <p className="mt-2 text-center text-[11pt] italic">
                 Map of {m.studySite.trim() || 'Study Site'} ({mapImg.fileName})
               </p>
-              <PageFooter label="App. V" />
+              <PageFooter label="App. VI" />
             </div>
           ))}
 
-          {/* Approval / Authorization Letters (eager rendering) */}
+          {/* Appendix VII: Approval / Authorization Letters (eager rendering) */}
           {draft.appendices.approvalLetters.map((letter, i) => (
             <div key={`letter-${i}`} className={sheetClass}>
               <h2 className="mb-4 text-center text-[13pt] font-bold uppercase">
-                APPENDIX: APPROVAL / AUTHORIZATION LETTER {draft.appendices.approvalLetters.length > 1 ? i + 1 : ''}
+                {draft.appendices.approvalLetters.length > 1
+                  ? `APPENDIX VII (${i + 1}): APPROVAL / AUTHORIZATION LETTER`
+                  : 'APPENDIX VII: APPROVAL / AUTHORIZATION LETTER'}
               </h2>
               <img
                 src={letter.dataUrl}
@@ -945,7 +989,7 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
                 className="mx-auto max-h-[600px] max-w-[15.2cm] w-full object-contain"
               />
               <p className="mt-2 text-center text-[11pt] italic">{letter.fileName}</p>
-              <PageFooter label="App. L" />
+              <PageFooter label="App. VII" />
             </div>
           ))}
         </div>

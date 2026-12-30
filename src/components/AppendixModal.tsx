@@ -1,16 +1,14 @@
 import React, { useState } from 'react';
-import { Plus, Trash2, Upload, MapPin, FileBadge } from 'lucide-react';
+import { Plus, Trash2, Upload, MapPin, FileBadge, Loader2 } from 'lucide-react';
 import { AppendicesState, DraftDocument, UploadedImageAppendix } from '../types/kmtc';
 import { KMTC_INSTITUTION, syncField, uid } from '../lib/kmtcRules';
+import { safeFetchJson } from '../lib/safeJson';
 import { ModalShell } from './ModalShell';
 
 interface AppendixModalProps {
   draft: DraftDocument;
   initialTab?: string;
-  onSave: (
-    appendices: AppendicesState,
-    locationUpdate?: { studySite: string; campus: string }
-  ) => void;
+  onSave: (appendices: AppendicesState) => void;
   onClose: () => void;
 }
 
@@ -27,8 +25,6 @@ export const AppendixModal: React.FC<AppendixModalProps> = ({
   const [app, setApp] = useState<AppendicesState>({ ...draft.appendices });
   const [tab, setTab] = useState<AppendixTab>(() => validTab(initialTab));
   const [croppingIndex, setCroppingIndex] = useState<number | null>(null);
-  const [locationText, setLocationText] = useState(draft.metadata.studySite);
-  const [countyCampus, setCountyCampus] = useState(draft.metadata.campus);
 
   const budgetTotal = app.budgetRows.reduce(
     (sum, r) => sum + (Number(r.unitCost) || 0) * (Number(r.quantity) || 0),
@@ -91,10 +87,7 @@ export const AppendixModal: React.FC<AppendixModalProps> = ({
           <button
             type="button"
             onClick={() => {
-              onSave(app, {
-                studySite: locationText.trim(),
-                campus: countyCampus.trim(),
-              });
+              onSave(app);
               onClose();
             }}
             className="min-h-[44px] rounded-xl bg-[#6D1B2A] px-5 text-sm font-semibold text-white hover:bg-[#541420]"
@@ -435,7 +428,7 @@ export const AppendixModal: React.FC<AppendixModalProps> = ({
                 <div>
                   <h3 className="flex items-center gap-1.5 text-sm font-semibold text-[#1D1819]">
                     <MapPin className="h-4 w-4 text-[#6D1B2A]" />
-                    Map of the Study Area (Appendix V)
+                    Map of the Study Area (Appendix VI)
                   </h3>
                   <p className="mt-1 text-xs text-[#655B5D]">
                     Upload and crop your real map screenshot or photo. Placed cleanly on its own titled page (max 15.2 cm wide).
@@ -453,11 +446,14 @@ export const AppendixModal: React.FC<AppendixModalProps> = ({
                 </label>
               </div>
 
-              <StudyLocationPickerBox
-                locationText={locationText}
-                countyCampus={countyCampus}
-                onChangeLocation={setLocationText}
-                onChangeCountyCampus={setCountyCampus}
+              <StudyMapHelperBox
+                studySite={draft.metadata.studySite}
+                onAddMap={(entry) =>
+                  setApp((prev) => ({
+                    ...prev,
+                    studyAreaMaps: [...prev.studyAreaMaps, entry],
+                  }))
+                }
               />
 
               {app.studyAreaMaps.length > 0 && (
@@ -519,10 +515,10 @@ export const AppendixModal: React.FC<AppendixModalProps> = ({
                 <div>
                   <h3 className="flex items-center gap-1.5 text-sm font-semibold text-[#1D1819]">
                     <FileBadge className="h-4 w-4 text-[#6D1B2A]" />
-                    Approval / Authorization Letter(s)
+                    Approval / Authorization Letter(s) (Appendix VII)
                   </h3>
                   <p className="mt-1 text-xs text-[#655B5D]">
-                    Upload scanned NACOSTI, ethics, or facility authorization letters. Each gets its own titled page.
+                    Upload scanned NACOSTI, ethics, or facility authorization letters. Each gets its own Appendix VII page.
                   </p>
                 </div>
                 <label className="inline-flex min-h-[44px] shrink-0 cursor-pointer items-center gap-1.5 rounded-xl bg-[#6D1B2A] px-3.5 text-xs font-semibold text-white">
@@ -568,113 +564,131 @@ export const AppendixModal: React.FC<AppendixModalProps> = ({
   );
 };
 
-/* ============ SIMPLE FREE LOCATION INPUT & COUNTY / CAMPUS DROPDOWN ============ */
-const KENYA_COUNTIES: string[] = [
-  'Baringo', 'Bomet', 'Bungoma', 'Busia', 'Elgeyo-Marakwet', 'Embu', 'Garissa',
-  'Homa Bay', 'Isiolo', 'Kajiado', 'Kakamega', 'Kericho', 'Kiambu', 'Kilifi',
-  'Kirinyaga', 'Kisii', 'Kisumu', 'Kitui', 'Kwale', 'Laikipia', 'Lamu',
-  'Machakos', 'Makueni', 'Mandera', 'Marsabit', 'Meru', 'Migori', 'Mombasa',
-  "Murang'a", 'Nairobi', 'Nakuru', 'Nandi', 'Narok', 'Nyamira', 'Nyandarua',
-  'Nyeri', 'Samburu', 'Siaya', 'Taita-Taveta', 'Tana River', 'Tharaka-Nithi',
-  'Trans Nzoia', 'Turkana', 'Uasin Gishu', 'Vihiga', 'Wajir', 'West Pokot',
-];
+/* ============ SERVER-SIDE GEOCODER + STATIC MAPS PROXY WITH MANUAL FALLBACK ============ */
+interface StaticMapResponse {
+  ok?: boolean;
+  formattedAddress?: string;
+  lat?: number;
+  lng?: number;
+  mimeType?: string;
+  dataUrl?: string;
+  fileName?: string;
+  reason?: 'no_key' | 'rate_limited' | 'not_found' | 'static_map_error' | 'network_error';
+  message?: string;
+  error?: string;
+}
 
-const KMTC_CAMPUSES: string[] = [
-  'KMTC Nairobi Campus',
-  'KMTC Kisumu Campus',
-  'KMTC Mombasa Campus',
-  'KMTC Nakuru Campus',
-  'KMTC Eldoret Campus',
-  'KMTC Kakamega Campus',
-  'KMTC Meru Campus',
-  'KMTC Nyeri Campus',
-  'KMTC Embu Campus',
-  'KMTC Machakos Campus',
-  'KMTC Thika Campus',
-  'KMTC Kitui Campus',
-  'KMTC Kisii Campus',
-  'KMTC Bungoma Campus',
-  'KMTC Busia Campus',
-  'KMTC Siaya Campus',
-  'KMTC Homa Bay Campus',
-  'KMTC Migori Campus',
-  'KMTC Kilifi Campus',
-  'KMTC Kwale Campus',
-  'KMTC Garissa Campus',
-  'KMTC Kitale Campus',
-  'KMTC Kericho Campus',
-  'KMTC Bomet Campus',
-  'KMTC Murang’a Campus',
-  'KMTC Karen Campus',
-  'KMTC Mathare Campus',
-  'KMTC Makueni Campus',
-  'KMTC Nyahururu Campus',
-  'KMTC Lodwar Campus',
-  'KMTC Kapenguria Campus',
-];
+const StudyMapHelperBox: React.FC<{
+  studySite: string;
+  onAddMap: (entry: UploadedImageAppendix) => void;
+}> = ({ studySite, onAddMap }) => {
+  const [queryInput, setQueryInput] = useState(studySite.trim());
+  const [zoom, setZoom] = useState(14);
+  const [loading, setLoading] = useState(false);
+  const [statusMsg, setStatusMsg] = useState('');
+  const [statusKind, setStatusKind] = useState<'idle' | 'ok' | 'warn'>('idle');
 
-const StudyLocationPickerBox: React.FC<{
-  locationText: string;
-  countyCampus: string;
-  onChangeLocation: (value: string) => void;
-  onChangeCountyCampus: (value: string) => void;
-}> = ({ locationText, countyCampus, onChangeLocation, onChangeCountyCampus }) => {
-  const hasCustomCampus =
-    countyCampus.trim() !== '' &&
-    !KENYA_COUNTIES.some((c) => `${c} County` === countyCampus) &&
-    !KMTC_CAMPUSES.includes(countyCampus);
+  const fetchRealMap = async () => {
+    const q = (queryInput || studySite).trim();
+    if (!q) {
+      setStatusKind('warn');
+      setStatusMsg('Enter a study site or facility name first (or upload a map screenshot above).');
+      return;
+    }
+    setLoading(true);
+    setStatusMsg('');
+    setStatusKind('idle');
+    try {
+      const res = await safeFetchJson<StaticMapResponse>(
+        '/api/static-map',
+        {
+          method: 'POST',
+          body: JSON.stringify({ query: q, zoom }),
+        },
+        'AppendixModal.fetchRealMap'
+      );
+
+      if (res.ok && res.data?.ok && res.data.dataUrl) {
+        onAddMap({
+          dataUrl: res.data.dataUrl,
+          fileName: res.data.fileName || `${q.replace(/[^a-z0-9]+/gi, '_')}_map.png`,
+          mimeType: res.data.mimeType || 'image/png',
+        });
+        setStatusKind('ok');
+        setStatusMsg(
+          `Attached real map snapshot for ${res.data.formattedAddress || q}${
+            typeof res.data.lat === 'number' && typeof res.data.lng === 'number'
+              ? ` (${res.data.lat.toFixed(4)}, ${res.data.lng.toFixed(4)})`
+              : ''
+          }. Use Crop below to adjust framing if needed.`
+        );
+      } else {
+        setStatusKind('warn');
+        const msg =
+          res.data?.message ||
+          res.data?.error ||
+          res.error ||
+          'Static map lookup is unavailable right now. Upload a screenshot of your study site above and use the Crop tool.';
+        setStatusMsg(msg);
+      }
+    } catch {
+      setStatusKind('warn');
+      setStatusMsg(
+        'Could not reach the map service (offline or unavailable). Upload a screenshot of your study site above and use the Crop tool.'
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
 
   return (
-    <div className="space-y-3 rounded-xl border border-stone-200 bg-white p-3.5">
+    <div className="space-y-2.5 rounded-xl border border-stone-200 bg-white p-3.5">
       <div className="text-xs font-semibold text-[#1D1819]">
-        Study Location &amp; County / Campus
+        Auto-Fetch Study Area Map (Geocoder + Static Map Snapshot)
       </div>
-      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-        <label className="block">
-          <span className="mb-1 block text-[11px] font-semibold text-[#655B5D]">
-            Location / Facility Name
-          </span>
-          <input
-            type="text"
-            value={locationText}
-            onChange={(e) => onChangeLocation(e.target.value)}
-            placeholder="e.g., Kenyatta National Hospital, Nairobi"
-            className="min-h-[42px] w-full rounded-lg border border-stone-300 bg-[#FAF8F6] px-3 text-xs text-[#1D1819] focus:border-[#6D1B2A] focus:bg-white focus:outline-none"
-          />
-        </label>
-        <label className="block">
-          <span className="mb-1 block text-[11px] font-semibold text-[#655B5D]">
-            County / Campus
-          </span>
-          <select
-            value={countyCampus}
-            onChange={(e) => onChangeCountyCampus(e.target.value)}
-            className="min-h-[42px] w-full rounded-lg border border-stone-300 bg-[#FAF8F6] px-3 text-xs text-[#1D1819] focus:border-[#6D1B2A] focus:bg-white focus:outline-none"
-          >
-            <option value="">Select county or KMTC campus…</option>
-            {hasCustomCampus && (
-              <option value={countyCampus}>{countyCampus}</option>
-            )}
-            <optgroup label="KMTC Campuses">
-              {KMTC_CAMPUSES.map((campus) => (
-                <option key={campus} value={campus}>
-                  {campus}
-                </option>
-              ))}
-            </optgroup>
-            <optgroup label="Kenya Counties">
-              {KENYA_COUNTIES.map((county) => (
-                <option key={county} value={`${county} County`}>
-                  {county} County
-                </option>
-              ))}
-            </optgroup>
-          </select>
-        </label>
+      <div className="flex flex-wrap gap-2">
+        <input
+          type="text"
+          value={queryInput}
+          onChange={(e) => setQueryInput(e.target.value)}
+          placeholder="e.g., Kenyatta National Hospital, Nairobi"
+          className="min-h-[40px] min-w-[180px] flex-1 rounded-lg border border-stone-300 bg-[#FAF8F6] px-3 text-xs focus:border-[#6D1B2A] focus:bg-white focus:outline-none"
+        />
+        <select
+          value={zoom}
+          onChange={(e) => setZoom(Number(e.target.value))}
+          aria-label="Map zoom level"
+          className="min-h-[40px] rounded-lg border border-stone-300 bg-white px-2.5 text-xs"
+        >
+          <option value={12}>County / Town</option>
+          <option value={14}>District / Area</option>
+          <option value={16}>Facility Zoom</option>
+        </select>
+        <button
+          type="button"
+          disabled={loading}
+          onClick={fetchRealMap}
+          className="flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-lg bg-[#6D1B2A] px-3.5 text-xs font-semibold text-white hover:bg-[#541420] disabled:opacity-50"
+        >
+          {loading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <MapPin className="h-3.5 w-3.5" />}
+          {loading ? 'Fetching…' : 'Fetch Real Map Snapshot'}
+        </button>
       </div>
-      <p className="text-[11px] text-[#655B5D] leading-relaxed">
-        No external map service or API key is used. Saving updates your study site and county/campus across the document, and you can still attach any local map image using <strong>Upload Map</strong> and <strong>Crop</strong> above.
-      </p>
+      {statusMsg ? (
+        <p
+          className={`rounded-lg px-2.5 py-2 text-[11px] leading-relaxed ${
+            statusKind === 'ok'
+              ? 'border border-emerald-200 bg-emerald-50 text-emerald-800'
+              : 'border border-stone-200 bg-[#FAF8F6] text-[#543E14]'
+          }`}
+        >
+          {statusMsg}
+        </p>
+      ) : (
+        <p className="text-[11px] text-[#655B5D] leading-relaxed">
+          Fetches a print-ready PNG map snapshot directly via the server geocoder proxy and attaches it to Appendix VI. If no Maps API key is configured on this deployment, rate-limited, or offline, simply use <strong>Upload Map</strong> and <strong>Crop</strong> above.
+        </p>
+      )}
     </div>
   );
 };

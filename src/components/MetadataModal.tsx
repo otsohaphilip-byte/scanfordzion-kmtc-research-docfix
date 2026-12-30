@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Lock, Search, Check } from 'lucide-react';
 import { MetadataState, StudyType } from '../types/kmtc';
 import { KMTC_AWARD_LEVELS, KMTC_CAMPUSES, KMTC_PROGRAMMES } from '../data/kmtcCourses';
-import { KMTC_INSTITUTION, countWords, stripDepartmentPrefix } from '../lib/kmtcRules';
+import { KMTC_INSTITUTION, cleanAwardLevel, countWords, stripDepartmentPrefix, stripProgrammePrefix } from '../lib/kmtcRules';
 import { ModalShell } from './ModalShell';
 
 interface MetadataModalProps {
@@ -64,6 +64,8 @@ export const MetadataModal: React.FC<MetadataModalProps> = ({
                 {
                   ...form,
                   department: stripDepartmentPrefix(form.department),
+                  awardLevel: cleanAwardLevel(form.awardLevel),
+                  programmeFullName: stripProgrammePrefix(form.programmeFullName),
                   supervisor1Dept: stripDepartmentPrefix(form.supervisor1Dept),
                   supervisor2Dept: form.supervisor2Dept.trim(),
                 },
@@ -82,8 +84,7 @@ export const MetadataModal: React.FC<MetadataModalProps> = ({
         <div className="flex items-start gap-2.5 rounded-xl border border-[#C5A059]/40 bg-[#FBF6EB] p-3 text-xs text-[#543E14]">
           <Lock className="mt-0.5 h-4 w-4 shrink-0 text-[#9B7B3C]" />
           <span>
-            Empty fields are never guessed. They stay marked as{' '}
-            <span className="font-mono font-medium">[VERIFY: field_name]</span> until you enter your exact KMTC details.
+            Empty fields are never guessed or defaulted to Clinical Medicine. Complete every required field before exporting your final document.
           </span>
         </div>
 
@@ -235,7 +236,7 @@ export const MetadataModal: React.FC<MetadataModalProps> = ({
                 type="text"
                 value={form.department}
                 onChange={(e) => set('department', e.target.value)}
-                placeholder="[VERIFY: department]"
+                placeholder="Enter exact KMTC department"
                 className={inputClass}
               />
             </label>
@@ -245,7 +246,7 @@ export const MetadataModal: React.FC<MetadataModalProps> = ({
                 type="text"
                 value={form.programmeFullName}
                 onChange={(e) => set('programmeFullName', e.target.value)}
-                placeholder="[VERIFY: programmeFullName]"
+                placeholder="e.g., Kenya Registered Community Health Nursing"
                 className={inputClass}
               />
             </label>

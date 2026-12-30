@@ -5,9 +5,11 @@ import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { createWorker } from 'tesseract.js';
 import { TableGridData } from '../types/kmtc';
 import {
+  cleanAwardLevel,
   cleanHeadingText,
   stripDepartmentPrefix,
   stripForeignHeadingsFromProse,
+  stripProgrammePrefix,
   stripRawArtifacts,
 } from './kmtcRules';
 
@@ -494,10 +496,12 @@ export function extractLocalDraftFromText(rawText: string, fileName: string): Lo
     matchOne(/\b([DH]\/[A-Z]{2,6}\/\d{4,6}\/\d{2,4})\b/i);
 
   // Preserve full award/programme from cover statements OR authorization letters (NEVER default to Clinical Medicine!)
-  const awardLevel = matchOne(
-    /(?:award\s+of|pursuing\s+a?n?|studying\s+a?n?|enrolled\s+(?:in|for)\s+a?n?)\s*(Higher Diploma|Diploma|Certificate|Bachelor(?:'s)?)/i
+  const awardLevel = cleanAwardLevel(
+    matchOne(
+      /(?:award\s+of|pursuing\s+a?n?|studying\s+a?n?|enrolled\s+(?:in|for)\s+a?n?)\s*(Higher Diploma|Diploma|Certificate|Bachelor(?:'s)?)/i
+    )
   );
-  const programmeFullName =
+  const rawProgrammeFullName =
     matchOne(
       /(?:award\s+of|pursuing\s+a?n?|enrolled\s+(?:in|for)\s+a?n?|student\s+of|taking)\s*(?:Higher Diploma|Diploma|Certificate|Bachelor(?:'s)?)\s+(?:in|of)\s+([A-Za-z &,\-()]{3,95}?)(?:\.|,|\n|at\s+KMTC|who\s+is)/i
     ) ||
@@ -505,6 +509,7 @@ export function extractLocalDraftFromText(rawText: string, fileName: string): Lo
       /\b(Kenya\s+Registered\s+Community\s+Health\s+Nursing|Kenya\s+Registered\s+[A-Za-z ]+Nursing|Clinical\s+Medicine\s+and\s+Surgery|Medical\s+Laboratory\s+Sciences|Orthopaedic\s+and\s+Trauma\s+Medicine|Nutrition\s+and\s+Dietetics|Community\s+Health\s+and\s+Development|Health\s+Records\s+and\s+Information(?:\s+Technology)?|Medical\s+Imaging\s+Sciences|Public\s+Health|Dental\s+Technology|Occupational\s+Therapy|Physiotherapy|Optometry|Pharmacy)\b/i
     ) ||
     matchOne(/(?:programme|course)\s*[:\-]\s*([A-Za-z &,\-()]{4,95})/i);
+  const programmeFullName = stripProgrammePrefix(rawProgrammeFullName);
 
   // Strip duplicate "Department of" so we never produce "Department of Department of ..."
   const rawDept =
@@ -698,13 +703,13 @@ export function extractLocalDraftFromText(rawText: string, fileName: string): Lo
     }
   }
 
-  // If no chapter headers matched, keep main prose in Chapter 1 so Preview shows real uploaded content
+  // If no chapter headers matched, keep cleaned prose in Chapter 1 so Preview shows real uploaded content
   if (sections.length === 0 && text.length > 60) {
     sections.push({
       id: '1.1',
       chapter: 1,
       heading: 'Background to the study',
-      content: text.slice(0, 12000),
+      content: stripForeignHeadingsFromProse(text.slice(0, 12000), 1),
     });
   }
 

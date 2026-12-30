@@ -6,6 +6,7 @@ import {
   computeDocStats,
   computeMissingChecklist,
   sanitizeExportFileName,
+  validateDraftForExport,
 } from '../lib/kmtcRules';
 import { generateKmtcDocx } from '../lib/docxExport';
 import { generateKmtcDocHtml } from '../lib/docExport';
@@ -16,7 +17,7 @@ interface DownloadViewProps {
   onToggleTocNumbers: () => void;
   onRenameFile: (name: string) => void;
   onExported: (fileName: string) => void;
-  onOpenModal: (m: ActiveModal) => void;
+  onOpenModal: (m: ActiveModal, initialTab?: string) => void;
   onPrintPdf?: () => void;
 }
 
@@ -52,17 +53,14 @@ export const DownloadView: React.FC<DownloadViewProps> = ({
     settings.internalDraftTargetPct,
     settings.internalHumanizationTargetPct
   );
-  const missingMeta = [
-    ['Exact Title', draft.metadata.exactTitle],
-    ['Student Name', draft.metadata.studentName],
-    ['Admission Number', draft.metadata.admissionNumber],
-    ['Department', draft.metadata.department],
-    ['Programme', draft.metadata.programmeFullName],
-    ['Award Level', draft.metadata.awardLevel],
-    ['Study Site', draft.metadata.studySite],
-  ].filter(([, val]) => !val.trim());
+  const validation = validateDraftForExport(draft);
+  const canExport = validation.valid;
 
   const handleExport = async () => {
+    if (!canExport) {
+      setError(`Export blocked: resolve all ${validation.blockers.length} item(s) above before downloading.`);
+      return;
+    }
     setExporting(true);
     setError('');
     setDoneMsg('');
@@ -86,6 +84,10 @@ export const DownloadView: React.FC<DownloadViewProps> = ({
   };
 
   const handleExportDoc = () => {
+    if (!canExport) {
+      setError(`Export blocked: resolve all ${validation.blockers.length} item(s) above before downloading.`);
+      return;
+    }
     setError('');
     setDoneMsg('');
     try {
@@ -113,31 +115,42 @@ export const DownloadView: React.FC<DownloadViewProps> = ({
             <ShieldCheck className="h-5 w-5" />
           </div>
           <div>
-            <h2 className="text-lg font-bold text-[#1D1819]">Metadata Sync Guard</h2>
+            <h2 className="text-lg font-bold text-[#1D1819]">Export Validation Guard</h2>
             <p className="mt-1 text-xs text-[#655B5D]">
-              Verifies Cover Page, Declaration, Acknowledgement, and Chapters match your locked metadata before creating the .docx file.
+              Blocks export until required sections, metadata, TOC numbering, sample size (n &lt; 100 &amp; n ≤ N), and clean prose pass every check.
             </p>
           </div>
         </div>
 
-        {missingMeta.length > 0 ? (
-          <div className="mt-4 rounded-xl border border-[#C5A059]/50 bg-[#FBF6EB] p-3.5 text-xs text-[#543E14]">
-            <div className="flex items-center gap-1.5 font-semibold">
-              <AlertCircle className="h-4 w-4 text-[#9B7B3C]" />
-              {missingMeta.length} field(s) will export as [VERIFY: field_name]:
+        {!canExport ? (
+          <div className="mt-4 rounded-xl border border-red-200 bg-red-50 p-3.5 text-xs text-red-900 space-y-2.5">
+            <div className="flex items-center gap-1.5 font-bold">
+              <AlertCircle className="h-4 w-4 text-red-700 shrink-0" />
+              Export Blocked — Fix {validation.blockers.length} required issue(s) to unlock download:
             </div>
-            <p className="mt-1">{missingMeta.map(([label]) => label).join(', ')}</p>
-            <button
-              type="button"
-              onClick={() => onOpenModal('metadata')}
-              className="mt-2.5 min-h-[38px] rounded-lg bg-[#6D1B2A] px-3.5 text-xs font-semibold text-white"
-            >
-              Fill Missing Metadata
-            </button>
+            <ul className="space-y-2">
+              {validation.blockers.map((b) => (
+                <li key={b.id} className="flex flex-wrap items-start justify-between gap-2 rounded-lg border border-red-200/70 bg-white/80 p-2.5">
+                  <div className="min-w-0 flex-1">
+                    <div className="font-semibold text-red-900">{b.label}</div>
+                    <div className="mt-0.5 text-[11px] text-red-800/90">{b.detail}</div>
+                  </div>
+                  {b.actionModal && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenModal(b.actionModal!, b.actionTab)}
+                      className="min-h-[30px] shrink-0 rounded-lg bg-[#6D1B2A] px-3 text-[11px] font-semibold text-white hover:bg-[#541420]"
+                    >
+                      Fix
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
           </div>
         ) : (
           <div className="mt-4 flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs font-medium text-emerald-800">
-            <CheckCircle2 className="h-4 w-4" /> All core metadata fields are locked and synced across every section.
+            <CheckCircle2 className="h-4 w-4 shrink-0" /> All validation checks passed — zero placeholder tags, copyright text, or numbering mismatches. Ready to export.
           </div>
         )}
 
@@ -208,26 +221,36 @@ export const DownloadView: React.FC<DownloadViewProps> = ({
 
         <button
           type="button"
-          disabled={exporting}
+          disabled={exporting || !canExport}
           onClick={handleExport}
-          className="mt-4 flex min-h-[52px] w-full items-center justify-center gap-2 rounded-xl bg-[#6D1B2A] px-5 text-sm font-bold text-white transition-colors hover:bg-[#541420] disabled:opacity-50"
+          className="mt-4 flex min-h-[52px] w-full items-center justify-center gap-2 rounded-xl bg-[#6D1B2A] px-5 text-sm font-bold text-white transition-colors hover:bg-[#541420] disabled:opacity-45 disabled:cursor-not-allowed"
         >
           {exporting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
-          {exporting ? 'Building Word Document…' : 'Download Final Word (.docx)'}
+          {exporting
+            ? 'Building Word Document…'
+            : !canExport
+            ? `Fix ${validation.blockers.length} Issue(s) to Export (.docx)`
+            : 'Download Final Word (.docx)'}
         </button>
 
         <div className="mt-2.5 grid grid-cols-2 gap-2.5">
           <button
             type="button"
+            disabled={!canExport}
             onClick={handleExportDoc}
-            className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-stone-300 bg-white px-4 text-xs font-semibold text-[#1D1819] hover:bg-stone-50"
+            className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-stone-300 bg-white px-4 text-xs font-semibold text-[#1D1819] hover:bg-stone-50 disabled:opacity-45 disabled:cursor-not-allowed"
           >
             <FileText className="h-4 w-4 text-[#6D1B2A]" />
             Export Word (.doc)
           </button>
           <button
             type="button"
+            disabled={!canExport}
             onClick={() => {
+              if (!canExport) {
+                setError(`Export blocked: resolve all ${validation.blockers.length} item(s) above before printing PDF.`);
+                return;
+              }
               if (onPrintPdf) {
                 onPrintPdf();
               } else {
@@ -239,7 +262,7 @@ export const DownloadView: React.FC<DownloadViewProps> = ({
                 }, 600);
               }
             }}
-            className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[#C5A059] bg-[#FBF6EB] px-4 text-xs font-semibold text-[#543E14]"
+            className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[#C5A059] bg-[#FBF6EB] px-4 text-xs font-semibold text-[#543E14] disabled:opacity-45 disabled:cursor-not-allowed"
           >
             <Printer className="h-4 w-4" />
             Print / Save PDF

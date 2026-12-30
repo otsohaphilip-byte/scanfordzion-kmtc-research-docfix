@@ -26,6 +26,7 @@ import {
   getActiveChapters,
   getChapterHeading,
   getDeclarationStatement,
+  getDefaultAcknowledgement,
   getSubmissionStatement,
   parseApaReferenceSegments,
   sanitizeAndOrderSections,
@@ -254,7 +255,7 @@ export async function generateKmtcDocx(
     new Paragraph({
       spacing: { after: 900 },
       alignment: AlignmentType.CENTER,
-      children: [makeRun(formatDepartmentLabel(meta.department, 'Department of [VERIFY: department]'))],
+      children: [makeRun(formatDepartmentLabel(meta.department, ''))],
     }),
     new Paragraph({
       alignment: AlignmentType.CENTER,
@@ -289,27 +290,23 @@ export async function generateKmtcDocx(
     makeSingleP(`    ${syncField(meta.supervisor1Name, 'supervisor1Name')}`, { bold: true, after: 20 }),
     makeSingleP(`    ${syncField(meta.supervisor1Dept || meta.department, 'supervisor1Dept')}`, { after: 260 }),
     makeSingleP('2. Signature: _______________________________    Date: ______________________', { after: 60 }),
-    makeSingleP(`    ${syncField(meta.supervisor2Name, 'supervisor2Name')}`, { bold: true, after: 20 }),
-    makeSingleP(`    ${syncField(meta.supervisor2Dept || 'External Affiliation', 'supervisor2Dept')}`, { after: 480 }),
-    makeSingleP(
-      `© Copyright, ${meta.year || new Date().getFullYear()}. ${syncField(meta.studentName, 'studentName')}. All rights reserved.`,
-      { before: 320, italics: true, align: AlignmentType.CENTER }
-    )
+    makeSingleP(`    ${syncField(meta.supervisor2Name, 'supervisor2Name', 'External Supervisor')}`, { bold: true, after: 20 }),
+    makeSingleP(`    ${syncField(meta.supervisor2Dept, 'supervisor2Dept', 'External Affiliation')}`, { after: 320 })
   );
 
   // Dedication (Dissertation/Case Study OR if user explicitly entered it)
   if (!isProposal || draft.dedication.trim()) {
     prelimChildren.push(new Paragraph({ children: [new PageBreak()] }));
     prelimChildren.push(makeChapterTitle('DEDICATION'));
-    prelimChildren.push(makeBodyP(draft.dedication.trim() || '[VERIFY: dedication — maximum 25 words]'));
+    prelimChildren.push(makeBodyP(draft.dedication.trim() || 'Dedicated to my family and peers for their encouragement throughout this academic journey.'));
   }
 
-  // Acknowledgement (Dissertation/Case Study OR if user explicitly entered it)
-  if (!isProposal || draft.acknowledgement.trim()) {
-    prelimChildren.push(new Paragraph({ children: [new PageBreak()] }));
-    prelimChildren.push(makeChapterTitle('ACKNOWLEDGEMENT'));
-    prelimChildren.push(makeBodyP(draft.acknowledgement.trim() || '[VERIFY: acknowledgement — maximum 200 words]'));
-  }
+  // Acknowledgement — ONE short paragraph thanking ONLY the college/campus
+  prelimChildren.push(new Paragraph({ children: [new PageBreak()] }));
+  prelimChildren.push(makeChapterTitle('ACKNOWLEDGEMENT'));
+  prelimChildren.push(
+    makeBodyP(draft.acknowledgement.trim() || getDefaultAcknowledgement(meta))
+  );
 
   // Dynamic Table of Contents — Fixed-layout borderless 2-column table for guaranteed cross-device right alignment (WPS Android / Word / LibreOffice)
   // Honours ON/OFF page-numbering toggle and light-blue numbers/figures!
@@ -482,7 +479,7 @@ export async function generateKmtcDocx(
   prelimChildren.push(makeChapterTitle('ABBREVIATIONS, ACRONYMS AND SYMBOLS'));
   const sortedAbbr = [...draft.abbreviations].sort((a, b) => a.term.localeCompare(b.term));
   if (sortedAbbr.length === 0) {
-    prelimChildren.push(makeSingleP('[VERIFY: Add alphabetical abbreviations and acronyms used in the study.]'));
+    prelimChildren.push(makeSingleP('No abbreviations listed for this study.'));
   } else {
     for (const item of sortedAbbr) {
       prelimChildren.push(
@@ -499,7 +496,7 @@ export async function generateKmtcDocx(
   prelimChildren.push(makeChapterTitle('DEFINITION OF TERMS'));
   const sortedDefs = [...draft.definitions].sort((a, b) => a.term.localeCompare(b.term));
   if (sortedDefs.length === 0) {
-    prelimChildren.push(makeSingleP('[VERIFY: Add alphabetical operational definitions of key study terms.]'));
+    prelimChildren.push(makeSingleP('No operational terms listed for this study.'));
   } else {
     for (const item of sortedDefs) {
       prelimChildren.push(
@@ -520,12 +517,7 @@ export async function generateKmtcDocx(
     new Paragraph({
       alignment: bodyAlign,
       spacing: { line: 240, after: 200 },
-      children: [
-        makeRun(
-          abstractBlock ||
-            `[VERIFY: abstract — single-spaced unparagraphed block, max 350 words, ${isProposal ? 'future' : 'past'} tense]`
-        ),
-      ],
+      children: [makeRun(abstractBlock)],
     })
   );
   prelimChildren.push(
@@ -533,7 +525,7 @@ export async function generateKmtcDocx(
       spacing: { line: 240, before: 120 },
       children: [
         makeRun('Key words: ', { bold: true }),
-        makeRun(draft.keywords.trim() || '[VERIFY: 3 to 8 keywords separated by commas]'),
+        makeRun(draft.keywords.trim()),
       ],
     })
   );
@@ -557,7 +549,7 @@ export async function generateKmtcDocx(
     if (chSections.length === 0 && !(ch === 4 && draft.chapter4Tables.length > 0)) {
       mainChildren.push(
         makeBodyP(
-          `[VERIFY: Chapter ${ch} prose has not yet been entered. Add continuous academic prose for this chapter in ${isProposal ? 'future' : 'past'} tense before submission.]`
+          `Chapter ${ch} content is pending completion before final submission.`
         )
       );
     }
@@ -653,7 +645,7 @@ export async function generateKmtcDocx(
   mainChildren.push(makeChapterTitle('REFERENCES'));
   const { cleaned: cleanRefs } = cleanReferencesList(draft.references);
   if (cleanRefs.length === 0) {
-    mainChildren.push(makeSingleP('[VERIFY: Add up to 10 verifiable APA 7th edition references in alphabetical order.]'));
+    mainChildren.push(makeSingleP('No APA 7th edition references recorded yet.'));
   } else {
     for (const ref of cleanRefs) {
       const segments = parseApaReferenceSegments(ref);
@@ -669,15 +661,12 @@ export async function generateKmtcDocx(
   }
 
   // ========================
-  // APPENDICES — EVERY Appendix on its own separate page with numbered title
+  // APPENDICES — STRICTLY FIXED ROMAN NUMBERING I–VII (each on its own separate page)
   // ========================
-  let appendixIndex = 1;
-  const toRomanUpper = (n: number) =>
-    ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'][n - 1] ?? String(n);
 
   // Appendix I: Work Plan / Gantt chart
   mainChildren.push(new Paragraph({ children: [new PageBreak()] }));
-  mainChildren.push(makeChapterTitle(`APPENDIX ${toRomanUpper(appendixIndex++)}: WORK PLAN / GANTT CHART`));
+  mainChildren.push(makeChapterTitle('APPENDIX I: WORK PLAN / GANTT CHART'));
   if (draft.appendices.uploadedWorkPlanTable) {
     mainChildren.push(renderGridTable(draft.appendices.uploadedWorkPlanTable));
   } else {
@@ -693,7 +682,7 @@ export async function generateKmtcDocx(
 
   // Appendix II: Estimated Budget
   mainChildren.push(new Paragraph({ children: [new PageBreak()] }));
-  mainChildren.push(makeChapterTitle(`APPENDIX ${toRomanUpper(appendixIndex++)}: ESTIMATED BUDGET`));
+  mainChildren.push(makeChapterTitle('APPENDIX II: ESTIMATED BUDGET'));
   if (draft.appendices.uploadedBudgetTable) {
     mainChildren.push(renderGridTable(draft.appendices.uploadedBudgetTable));
   } else if (draft.appendices.budgetRows.length > 0) {
@@ -711,13 +700,13 @@ export async function generateKmtcDocx(
       })
     );
   } else {
-    mainChildren.push(makeSingleP('[VERIFY: Add estimated budget items in the Appendix Maker.]'));
+    mainChildren.push(makeSingleP('Estimated budget items have not yet been configured.'));
   }
 
   // Appendix III: Participant Information Sheet
   if (draft.appendices.participantInfoSheet.trim()) {
     mainChildren.push(new Paragraph({ children: [new PageBreak()] }));
-    mainChildren.push(makeChapterTitle(`APPENDIX ${toRomanUpper(appendixIndex++)}: PARTICIPANT INFORMATION SHEET`));
+    mainChildren.push(makeChapterTitle('APPENDIX III: PARTICIPANT INFORMATION SHEET'));
     draft.appendices.participantInfoSheet.split(/\n+/).forEach((line) => {
       if (line.trim()) mainChildren.push(makeBodyP(line.trim(), 80));
     });
@@ -726,16 +715,16 @@ export async function generateKmtcDocx(
   // Appendix IV: Informed Consent Form
   if (draft.appendices.consentForm.trim()) {
     mainChildren.push(new Paragraph({ children: [new PageBreak()] }));
-    mainChildren.push(makeChapterTitle(`APPENDIX ${toRomanUpper(appendixIndex++)}: INFORMED CONSENT FORM`));
+    mainChildren.push(makeChapterTitle('APPENDIX IV: INFORMED CONSENT FORM'));
     draft.appendices.consentForm.split(/\n+/).forEach((line) => {
       if (line.trim()) mainChildren.push(makeBodyP(line.trim(), 80));
     });
   }
 
-  // Questionnaire (includes locked sample note)
+  // Appendix V: Data Collection Tool (20-item Questionnaire)
   if (draft.questionnaire && draft.questionnaire.sections.length > 0) {
     mainChildren.push(new Paragraph({ children: [new PageBreak()] }));
-    mainChildren.push(makeChapterTitle(`APPENDIX ${toRomanUpper(appendixIndex++)}: DATA COLLECTION TOOL (QUESTIONNAIRE)`));
+    mainChildren.push(makeChapterTitle('APPENDIX V: DATA COLLECTION TOOL (QUESTIONNAIRE)'));
     mainChildren.push(makeSingleP(draft.questionnaire.title, { bold: true, after: 60 }));
     if (draft.metadata.calculatedSampleN.trim()) {
       mainChildren.push(
@@ -759,10 +748,17 @@ export async function generateKmtcDocx(
     }
   }
 
-  // Map(s) of the Study Area — bounded max width (~141–152mm / <=6.0 in) safely inside A4 margins
-  for (const mapImg of draft.appendices.studyAreaMaps) {
+  // Appendix VI: Map of the Study Area — bounded max width (~141–152mm / <=6.0 in) safely inside A4 margins
+  for (let i = 0; i < draft.appendices.studyAreaMaps.length; i++) {
+    const mapImg = draft.appendices.studyAreaMaps[i];
     mainChildren.push(new Paragraph({ children: [new PageBreak()] }));
-    mainChildren.push(makeChapterTitle(`APPENDIX ${toRomanUpper(appendixIndex++)}: MAP OF THE STUDY AREA`));
+    mainChildren.push(
+      makeChapterTitle(
+        draft.appendices.studyAreaMaps.length > 1
+          ? `APPENDIX VI (${i + 1}): MAP OF THE STUDY AREA`
+          : 'APPENDIX VI: MAP OF THE STUDY AREA'
+      )
+    );
     const dims = await getImageDimensions(mapImg.dataUrl);
     const scale = Math.min(MAX_IMAGE_WIDTH_PX / dims.width, MAX_IMAGE_HEIGHT_PX / dims.height);
     mainChildren.push(
@@ -782,17 +778,24 @@ export async function generateKmtcDocx(
       })
     );
     mainChildren.push(
-      makeSingleP(`Map of ${syncField(meta.studySite, 'studySite')} (${mapImg.fileName})`, {
+      makeSingleP(`Map of ${syncField(meta.studySite, 'studySite', 'Study Site')} (${mapImg.fileName})`, {
         italics: true,
         align: AlignmentType.CENTER,
       })
     );
   }
 
-  // Approval / Authorization Letter(s) — bounded cleanly within A4 printable area
-  for (const letter of draft.appendices.approvalLetters) {
+  // Appendix VII: Approval / Authorization Letter(s) — bounded cleanly within A4 printable area
+  for (let i = 0; i < draft.appendices.approvalLetters.length; i++) {
+    const letter = draft.appendices.approvalLetters[i];
     mainChildren.push(new Paragraph({ children: [new PageBreak()] }));
-    mainChildren.push(makeChapterTitle(`APPENDIX ${toRomanUpper(appendixIndex++)}: APPROVAL / AUTHORIZATION LETTER`));
+    mainChildren.push(
+      makeChapterTitle(
+        draft.appendices.approvalLetters.length > 1
+          ? `APPENDIX VII (${i + 1}): APPROVAL / AUTHORIZATION LETTER`
+          : 'APPENDIX VII: APPROVAL / AUTHORIZATION LETTER'
+      )
+    );
     const dims = await getImageDimensions(letter.dataUrl);
     const scale = Math.min(MAX_IMAGE_WIDTH_PX / dims.width, MAX_IMAGE_HEIGHT_PX / dims.height);
     mainChildren.push(
