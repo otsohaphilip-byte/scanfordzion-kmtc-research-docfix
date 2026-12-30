@@ -118,6 +118,16 @@ export const QuestionnaireModal: React.FC<QuestionnaireModalProps> = ({
       }
     >
       <div className="space-y-4">
+        {draft.metadata.calculatedSampleN.trim() && (
+          <div className="rounded-xl border border-[#2B6CB0]/30 bg-[#EFF6FF] px-3.5 py-2.5 text-xs text-[#1E3A8A]">
+            Locked target sample size synced from Chapter 3:{' '}
+            <strong className="font-mono">n = {draft.metadata.calculatedSampleN}</strong>
+            {draft.metadata.targetPopulationN.trim() ? (
+              <> (from <span className="font-mono">N = {draft.metadata.targetPopulationN}</span>)</>
+            ) : null}{' '}
+            · {draft.metadata.sampleSizeFormula}
+          </div>
+        )}
         <div className="space-y-2 rounded-2xl border border-stone-200 bg-[#FAF8F6] p-4">
           <label className="block">
             <span className="mb-1 block text-xs font-semibold text-[#1D1819]">
@@ -148,6 +158,9 @@ export const QuestionnaireModal: React.FC<QuestionnaireModalProps> = ({
                   setQuestionnaire({
                     title: draft.metadata.exactTitle || 'Structured Research Questionnaire',
                     instructions: 'Tick the appropriate option or write your response in the space provided.',
+                    lockedSampleNote: draft.metadata.calculatedSampleN.trim()
+                      ? `Locked sample size: n = ${draft.metadata.calculatedSampleN} (${draft.metadata.sampleSizeFormula})`
+                      : undefined,
                     sections: [
                       {
                         code: 'A',

@@ -1,6 +1,6 @@
 export type StudyType = 'Proposal' | 'Dissertation' | 'Case Study';
 export type BodyAlignment = 'left' | 'justified';
-export type SampleFormula = 'Yamane' | 'Fisher' | 'Cochran';
+export type SampleFormula = 'Yamane' | 'Fisher' | 'Cochran' | 'Manual';
 export type DocFontSize = 11 | 12;
 export type AppTab = 'home' | 'upload' | 'generate' | 'preview' | 'download';
 
@@ -38,6 +38,7 @@ export interface MetadataState {
   sampleSizeFormula: SampleFormula;
   targetPopulationN: string;
   calculatedSampleN: string;
+  manualSampleOverride: boolean;
   marginOfError: string;
   proportionP: string;
   zScore: string;
@@ -106,6 +107,7 @@ export interface QuestionnaireSection {
 export interface QuestionnaireData {
   title: string;
   instructions: string;
+  lockedSampleNote?: string;
   sections: QuestionnaireSection[];
 }
 
@@ -181,6 +183,15 @@ export interface DraftDocument {
   completedFixes: string[];
 }
 
+export interface HistoryLogEntry {
+  id: string;
+  action: string;
+  timestamp: string;
+  studyType: string;
+  courseDepartment: string; // Non-PII course/type only; never deleted student names/prose
+  exportStatus: 'saved' | 'exported' | 'generated' | 'audited' | 'deleted' | 'locked';
+}
+
 export interface ChecklistItem {
   id: string;
   label: string;
@@ -194,6 +205,10 @@ export interface AppSettings {
   bodyAlignment: BodyAlignment;
   fontSize: DocFontSize;
   defaultFormula: SampleFormula;
+  showTocPageNumbers: boolean;
+  tocNumberColorHex: string; // Light-blue TOC numbers/figures
+  internalDraftTargetPct: number; // e.g., 35% internal review note
+  internalHumanizationTargetPct: number; // e.g., 75% internal review note
 }
 
 export interface ChatMessage {
@@ -211,17 +226,34 @@ export interface AuditIssue {
   suggestion: string;
 }
 
+export interface ComplianceCheckItem {
+  id: string;
+  label: string;
+  status: 'pass' | 'warn' | 'fail';
+  actual: string;
+  rule: string;
+}
+
 export interface DocStats {
   prelimPages: number;
   mainPages: number;
   totalPages: number;
   bodyWords: number;
+  ch1BackgroundPages: number;
+  ch1ProblemPages: number;
+  ch2Pages: number;
   abstractWords: number;
   dedicationWords: number;
   acknowledgementWords: number;
   referenceCount: number;
+  unverifiedRefCount: number;
+  inTextCitationCount: number;
+  ch4TableCount: number;
   maxPages: number;
   maxWords: number;
+  ch2MinPages: number;
+  ch2MaxPages: number;
   overPageCap: boolean;
   overWordCap: boolean;
+  problemHasEvidence: boolean;
 }

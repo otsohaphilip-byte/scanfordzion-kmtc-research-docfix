@@ -62,12 +62,17 @@ CRITICAL RULES:
 2. NEVER assume, invent, or hardcode any course, department, cadre, campus, student name, admission number, or sample facility (never default to Clinical Medicine, Nursing, clinician, or nurse unless explicitly given in the user's metadata or uploaded document). If a metadata field is empty or unknown, keep it as [VERIFY: field_name].
 3. Use British English spelling (e.g., fulfilment, analyse, centre, organisation, programme, behaviour, utilisation, paediatric, haemodialysis).
 4. Formatting rules: A4 paper; Left margin 40mm (1.5 in), Top/Right/Bottom 25mm (1 in); Times New Roman 11 or 12pt black; double-spaced body; single-spaced Cover page, Abstract block, and References; APA 7th alphabetical references with hanging indent; cover page unnumbered; preliminaries lowercase Roman (i, ii, iii...); Chapter One to Appendices Arabic (1, 2, 3...) bottom-centre.
-5. Structure & Tense rules:
-   - Proposal (<=15 pages, <=4,500 words excl. refs): Cover, Declaration (with supervisors & copyright), TOC, Abbreviations (A-Z), Definition of Terms (A-Z), Abstract (<=350 words, single-spaced unparagraphed block, 3-8 keywords, future tense), Chapters I-III (future tense), References, Appendices. NO Dedication page in Proposal.
-   - Dissertation (<=30 pages, <=9,000 words excl. refs): Cover, Declaration, Dedication (<=25 words), Acknowledgement (<=200 words), TOC, List of Tables, List of Figures, Abbreviations, Definition of Terms, Abstract (past tense with findings/conclusions/recommendations), Chapters I-III (past tense), Chapter IV (Results), Chapter V (Discussion, Conclusions & Recommendations), References, Appendices.
+5. Structure, Length & Tense rules:
+   - Proposal (<=15 pages, <=4,500 words excl. refs): Cover, Declaration (with supervisors & copyright), TOC, Abbreviations (A-Z), Definition of Terms (A-Z), Abstract (<=350 words, single-spaced unparagraphed block, 3-8 keywords, future tense), Chapters I-III (future tense), References, Appendices.
+   - Dissertation (<=30 pages, <=9,000 words excl. refs): Cover, Declaration, Dedication (<=25 words), Acknowledgement (<=200 words), TOC, List of Tables, List of Figures, Abbreviations, Definition of Terms, Abstract (past tense with findings/conclusions/recommendations), Chapters I-III (past tense), Chapter IV (Results, >=5 tables & graphs), Chapter V (Discussion, Conclusions & Recommendations), References, Appendices.
    - Case Study (<=30 pages, <=9,000 words excl. refs): Same prelims as Dissertation; Chapters I-II (past tense), Chapter III (Case Report), Chapter IV (Discussion), Chapter V (Conclusions & Recommendations), References, Appendices.
-6. Every numbered subsection MUST contain real, continuous prose (no empty stacked headings). Keep sentences concise (target ~15 words where natural). Never fabricate citations or maps.
-7. Clean references strictly: strip any placeholder tags, UI text, frequency counts, or junk lines.`;
+   - Chapter 1 Background <=1.5 pages; Statement of the Problem <=0.5 page and MUST include supporting evidence/statistics (cite [VERIFY: local statistic] if exact site figures are unknown — never invent fabricated data!).
+   - Chapter 2 Literature Review: >=5 pages Diploma / >=7 pages Higher Diploma (<=10 pages checklist).
+6. Citations & Plagiarism rules:
+   - Include consistent APA in-text citations (Author, Year) matching the Reference list.
+   - Target at least 10 real, verifiable, existent APA references stripped of UI tags or junk lines. NEVER invent fake authors, titles, or DOIs — flag uncertain citations with [VERIFY: citation].
+   - Note that KMTC May 2024 enforces a <=10% plagiarism similarity ceiling.
+7. Every numbered subsection MUST contain real, continuous prose (no empty stacked headings). Respect the student's locked sample size n across Chapter 3, Questionnaire notes, and Chapters 4–5.`;
 
 function formatMetadataContext(metadata: Record<string, unknown> | undefined): string {
   if (!metadata || typeof metadata !== 'object') return 'No metadata provided.';
@@ -86,10 +91,11 @@ function formatMetadataContext(metadata: Record<string, unknown> | undefined): s
     ['sampleSizeFormula', metadata.sampleSizeFormula],
     ['targetPopulationN', metadata.targetPopulationN],
     ['calculatedSampleN', metadata.calculatedSampleN],
+    ['manualSampleOverride', metadata.manualSampleOverride],
     ['objectiveCount', metadata.objectiveCount],
   ];
   return fields
-    .map(([k, v]) => `${k}: ${v && String(v).trim() ? String(v).trim() : `[VERIFY: ${k}]`}`)
+    .map(([k, v]) => `${k}: ${v !== undefined && v !== null && String(v).trim() ? String(v).trim() : `[VERIFY: ${k}]`}`)
     .join('\n');
 }
 
@@ -120,7 +126,7 @@ app.post('/api/chat', async (req: Request, res: Response) => {
 
     const interaction = await ai.interactions.create({
       model: 'gemini-helium',
-      system_instruction: `${KMTC_SYSTEM_RULES}\n\nProvide concise, actionable guidance tailored strictly to the student's actual metadata and draft above. If the student asks you to draft text, provide clean KMTC-compliant prose with exact tense and zero fabricated course defaults.\n\n${contextBlock}`,
+      system_instruction: `${KMTC_SYSTEM_RULES}\n\nProvide concise, actionable guidance tailored strictly to the student's actual metadata and draft above.\n\n${contextBlock}`,
       input: inputTranscript,
       generation_config: { thinking_level: 'low' },
       store: false,
@@ -165,10 +171,9 @@ app.post('/api/extract-document', async (req: Request, res: Response) => {
     const instructionText = `Extract ALL exact metadata, objectives, research questions, sample size numbers, chapters/sections, references, abbreviations, definitions, and any checklist findings from this KMTC student document (${String(fileName ?? 'uploaded file').slice(0, 120)}).
 
 STRICT PRESERVATION RULE:
-- Copy the student's actual text, course, department, facility, and respondent numbers EXACTLY as they appear in the document.
-- If a field is NOT present in the document, return an empty string "" — DO NOT guess, assume, or fill in defaults like "Nursing" or "Clinical Medicine".
+- Copy the student's actual text, course, department, facility, and respondent numbers EXACTLY as they appear.
+- If a field is NOT present in the document, return an empty string "" — DO NOT guess or default to Nursing or Clinical Medicine.
 - Return ONLY clean references stripped of UI tags or placeholder lines.
-- Separate prose cleanly by section key where recognized.
 
 ${text ? `DOCUMENT TEXT:\n${String(text).slice(0, 65000)}` : 'Read the attached file carefully and extract all text and structure.'}`;
 
@@ -276,25 +281,21 @@ app.post('/api/generate-section', async (req: Request, res: Response) => {
 
     const ai = getGeminiClient();
     const metaText = formatMetadataContext(metadata);
+    const studyType = metadata?.studyType || 'Proposal';
     const tense =
-      metadata?.studyType === 'Proposal'
+      studyType === 'Proposal'
         ? 'FUTURE tense (e.g., "will assess", "will be used", "will collect")'
         : 'PAST tense (e.g., "assessed", "was used", "collected", "found")';
 
-    let prompt = '';
     if (task === 'title-helper') {
-      prompt = `Evaluate and improve the following research title according to KMTC/QP-04/PRD/GUD (May 2024).
-Current title/topic: "${String(extraInput || metadata?.exactTitle || '').slice(0, 600)}"
-Locked metadata:\n${metaText}
-
-Return a JSON object with:
-- critique: brief honest evaluation (word count, clarity, variables, study site, population)
-- wordCount: integer word count of current title
-- suggestions: array of 4 strong, focused, researchable titles strictly between 15 and 20 words each, naming variables/topic, target group, and study site (use [VERIFY: studySite] if missing — NEVER guess a facility or course!).`;
       const interaction = await ai.interactions.create({
         model: 'gemini-helium',
         system_instruction: KMTC_SYSTEM_RULES,
-        input: prompt,
+        input: `Evaluate and improve the following research title according to KMTC/QP-04/PRD/GUD (May 2024).
+Current title/topic: "${String(extraInput || metadata?.exactTitle || '').slice(0, 600)}"
+Locked metadata:\n${metaText}
+
+Return JSON with critique, wordCount, and 4 focused suggestions strictly 15–20 words each (use [VERIFY: studySite] if missing — never guess a course or facility).`,
         store: false,
         response_format: {
           type: 'text',
@@ -324,17 +325,97 @@ Return a JSON object with:
       return res.json(JSON.parse(interaction.output_text?.trim() || '{}'));
     }
 
-    if (task === 'questionnaire') {
-      prompt = `Create a structured KMTC research questionnaire based strictly on this metadata and objectives.
-Locked metadata:\n${metaText}
-Objectives / context:\n${String(context ?? '').slice(0, 8000)}
-Extra instructions:\n${String(extraInput ?? '').slice(0, 2000)}
-
-Include Section A (Socio-demographic characteristics) and sections aligned with each objective. Use clear response options (single-choice, Likert scale, or short open-ended). Output JSON.`;
+    if (task === 'title-only-full-draft') {
+      const title = String(extraInput || metadata?.exactTitle || '').trim().slice(0, 500);
+      if (!title) {
+        return res.status(400).json({ error: 'Enter a research title first.' });
+      }
+      const chaptersList = studyType === 'Proposal' ? '1, 2, and 3' : '1, 2, 3, 4, and 5';
       const interaction = await ai.interactions.create({
         model: 'gemini-helium',
         system_instruction: KMTC_SYSTEM_RULES,
-        input: prompt,
+        input: `TITLE-ONLY FULL DRAFT MODE: Generate a complete KMTC May 2024 draft structure and academic prose using ONLY the title below and any non-empty locked metadata fields. Keep empty personal details as [VERIFY: field_name].
+Title: "${title}"
+Study Type: ${studyType}
+Required Tense: ${tense}
+Chapters to draft: ${chaptersList}
+Locked metadata:\n${metaText}
+
+CRITICAL QUALITY RULES:
+- Abstract: <=350 words, single unparagraphed block, 3–8 keywords.
+- Dedication: <=25 words. Acknowledgement: <=200 words.
+- Chapter 1.1 Background: <=1.5 pages (~320–400 words).
+- Chapter 1.2 Statement of the Problem: <=0.5 page (~140–170 words) containing supporting evidence/statistics context (use [VERIFY: site statistic] when exact local facility data is unavailable — never fabricate!).
+- Specific Objectives: ${metadata?.objectiveCount || 3} SMART objectives.
+- Abbreviations: alphabetical (ONLY abbreviations actually used in the text).
+- Definitions: alphabetical operational definitions.
+- Include consistent APA in-text citations (Author, Year) matched to AT LEAST 10 verifiable, well-known, real references (e.g., WHO, Kenya Ministry of Health, landmark peer-reviewed sources) sorted A–Z. If uncertain about a specific DOI/page/year, tag [VERIFY] transparently instead of inventing.`,
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              abstract: { type: 'string' },
+              keywords: { type: 'string' },
+              dedication: { type: 'string' },
+              acknowledgement: { type: 'string' },
+              broadObjective: { type: 'string' },
+              specificObjectives: { type: 'array', items: { type: 'string' } },
+              abbreviations: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: { term: { type: 'string' }, meaning: { type: 'string' } },
+                  required: ['term', 'meaning'],
+                },
+              },
+              definitions: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: { term: { type: 'string' }, definition: { type: 'string' } },
+                  required: ['term', 'definition'],
+                },
+              },
+              sections: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    id: { type: 'string' },
+                    chapter: { type: 'integer' },
+                    heading: { type: 'string' },
+                    content: { type: 'string' },
+                  },
+                  required: ['id', 'chapter', 'heading', 'content'],
+                },
+              },
+              references: { type: 'array', items: { type: 'string' } },
+              summaryNote: { type: 'string' },
+            },
+            required: ['abstract', 'keywords', 'specificObjectives', 'sections', 'references', 'summaryNote'],
+          },
+        },
+      });
+      return res.json(JSON.parse(interaction.output_text?.trim() || '{}'));
+    }
+
+    if (task === 'questionnaire') {
+      const lockedNote = metadata?.calculatedSampleN
+        ? `Target locked sample size: n = ${metadata.calculatedSampleN}${metadata.targetPopulationN ? ` (N = ${metadata.targetPopulationN})` : ''} via ${metadata.sampleSizeFormula}.`
+        : '';
+      const interaction = await ai.interactions.create({
+        model: 'gemini-helium',
+        system_instruction: KMTC_SYSTEM_RULES,
+        input: `Create a structured KMTC research questionnaire based strictly on this metadata and objectives.
+Locked metadata:\n${metaText}
+${lockedNote}
+Objectives / context:\n${String(context ?? '').slice(0, 8000)}
+Extra instructions:\n${String(extraInput ?? '').slice(0, 2000)}
+
+Include Section A (Socio-demographic characteristics) and sections aligned with each objective. Output JSON.`,
         store: false,
         response_format: {
           type: 'text',
@@ -344,6 +425,7 @@ Include Section A (Socio-demographic characteristics) and sections aligned with 
             properties: {
               title: { type: 'string' },
               instructions: { type: 'string' },
+              lockedSampleNote: { type: 'string' },
               sections: {
                 type: 'array',
                 items: {
@@ -378,15 +460,14 @@ Include Section A (Socio-demographic characteristics) and sections aligned with 
     }
 
     if (task === 'clean-references') {
-      prompt = `Clean, deduplicate, format in strict APA 7th edition style, and sort alphabetically A-Z the following references.
-Strip ALL UI text, app messages, "[insert ...]" placeholders, bullet markers, numbering, and raw frequency/table lines. Keep ONLY genuine academic citations.
-
-RAW REFERENCES:
-${String(extraInput || context || '').slice(0, 30000)}`;
       const interaction = await ai.interactions.create({
         model: 'gemini-helium',
         system_instruction: KMTC_SYSTEM_RULES,
-        input: prompt,
+        input: `Clean, deduplicate, format in strict APA 7th edition style, and sort alphabetically A-Z the following references.
+Strip ALL UI text, app messages, "[insert ...]" placeholders, bullet markers, numbering, and raw frequency/table lines. Keep ONLY genuine academic citations. Flag any incomplete or unverified entry with [VERIFY]. Note in "notes" if fewer than 10 verifiable references remain.
+
+RAW REFERENCES:
+${String(extraInput || context || '').slice(0, 30000)}`,
         store: false,
         response_format: {
           type: 'text',
@@ -407,21 +488,20 @@ ${String(extraInput || context || '').slice(0, 30000)}`;
 
     if (task === 'draft-chapter') {
       const chapterInfo = String(extraInput ?? 'Chapter One').slice(0, 4000);
-      prompt = `Draft KMTC/QP-04/PRD/GUD (May 2024)-compliant academic prose for: ${chapterInfo}.
-Use ${tense}.
-Use British English. Continuous prose (avoid bullet lists except where listing numbered SMART objectives/research questions). Every subsection MUST have substantial, clear prose (no empty headings). Do NOT fabricate citations — cite cautiously with [VERIFY: citation] when exact study details are needed.
+      const interaction = await ai.interactions.create({
+        model: 'gemini-helium',
+        system_instruction: KMTC_SYSTEM_RULES,
+        input: `Draft KMTC/QP-04/PRD/GUD (May 2024)-compliant academic prose for: ${chapterInfo}.
+Use ${tense}. British English. Continuous prose. Every subsection MUST contain non-empty prose. Include APA in-text citations (Author, Year) and flag uncertain facts as [VERIFY].
+- If Chapter 1: keep 1.1 Background <=1.5 pages, and 1.2 Problem Statement <=0.5 page with supporting evidence/statistics ([VERIFY: local stat] if unknown).
+- If Chapter 2: ensure comprehensive objective-aligned review (target >=5 pages Diploma / >=7 pages Higher Diploma, <=10 pages).
+- If Chapter 3: preserve locked sample size n = ${metadata?.calculatedSampleN || '[VERIFY: calculatedSampleN]'}.
 
 LOCKED METADATA:
 ${metaText}
 
-EXISTING CONTEXT / NOTES:
-${String(context ?? '').slice(0, 20000)}
-
-Return JSON with sections (id, chapter, heading, content) and optional abbreviations, definitions, and specificObjectives.`;
-      const interaction = await ai.interactions.create({
-        model: 'gemini-helium',
-        system_instruction: KMTC_SYSTEM_RULES,
-        input: prompt,
+EXISTING CONTEXT:
+${String(context ?? '').slice(0, 20000)}`,
         store: false,
         response_format: {
           type: 'text',
@@ -452,8 +532,10 @@ Return JSON with sections (id, chapter, heading, content) and optional abbreviat
     }
 
     if (task === 'chapter5') {
-      prompt = `Generate Chapter Five (Discussion, Conclusions and Recommendations) following KMTC May 2024 guidelines in PAST tense and British English.
-Base every point strictly on the provided metadata, objectives, and Chapter 4 findings. Do NOT invent statistical figures not supplied.
+      const interaction = await ai.interactions.create({
+        model: 'gemini-helium',
+        system_instruction: KMTC_SYSTEM_RULES,
+        input: `Generate Chapter Five (Discussion, Conclusions and Recommendations) following KMTC May 2024 guidelines in PAST tense and British English. Align explicitly with the Abstract, Objectives, and Chapter 4 findings (locked n = ${metadata?.calculatedSampleN || '[VERIFY: n]'}). Do NOT invent unprovided statistics.
 
 LOCKED METADATA:
 ${metaText}
@@ -462,11 +544,7 @@ OBJECTIVES & CHAPTER 4 FINDINGS:
 ${String(context ?? '').slice(0, 20000)}
 
 EXTRA INSTRUCTIONS:
-${String(extraInput ?? '').slice(0, 2000)}`;
-      const interaction = await ai.interactions.create({
-        model: 'gemini-helium',
-        system_instruction: KMTC_SYSTEM_RULES,
-        input: prompt,
+${String(extraInput ?? '').slice(0, 2000)}`,
         store: false,
         response_format: {
           type: 'text',
@@ -486,31 +564,20 @@ ${String(extraInput ?? '').slice(0, 2000)}`;
       return res.json(JSON.parse(interaction.output_text?.trim() || '{}'));
     }
 
-    // Generic prose helper (abstract, dedication, acknowledgement, chapter4 narrative, polish)
-    prompt = `Task: ${task}
+    const interaction = await ai.interactions.create({
+      model: 'gemini-helium',
+      system_instruction: KMTC_SYSTEM_RULES,
+      input: `Task: ${task}
 Required tense: ${tense}
 Locked metadata:\n${metaText}
 Context:\n${String(context ?? '').slice(0, 18000)}
 Specific request:\n${String(extraInput ?? '').slice(0, 4000)}
-
-Follow KMTC May 2024 limits strictly:
-- If abstract: <=350 words, single-spaced, ONE single unparagraphed block of prose, British English.
-- If dedication: <=25 words.
-- If acknowledgement: <=200 words.
-- If chapter4-narrative: describe the exact numbers/percentages provided without altering them.
-Return clean plain text only (no markdown fences or extra commentary).`;
-
-    const interaction = await ai.interactions.create({
-      model: 'gemini-helium',
-      system_instruction: KMTC_SYSTEM_RULES,
-      input: prompt,
+Return clean plain text only.`,
       store: false,
     });
 
     const text = interaction.output_text?.trim();
-    if (!text) {
-      return res.status(502).json({ error: 'No text generated.' });
-    }
+    if (!text) return res.status(502).json({ error: 'No text generated.' });
     return res.json({ text });
   } catch (err) {
     return handleGeminiError(err, res);
@@ -540,12 +607,15 @@ app.post('/api/fix-document', async (req: Request, res: Response) => {
       model: 'gemini-helium',
       system_instruction: KMTC_SYSTEM_RULES,
       input: `Audit this KMTC document strictly against KMTC/QP-04/PRD/GUD (May 2024). Check:
-1. Tense consistency (${metadata?.studyType === 'Proposal' ? 'Future tense required' : 'Past tense required'})
+1. Tense consistency (${metadata?.studyType === 'Proposal' ? 'Future tense required' : 'Past tense required on prelims & Ch 1–3'})
 2. British English spelling errors
 3. Heading order & duplicate/nested chapter errors
-4. Empty or very thin subsections
-5. Abstract word count (<=350 words, single block)
-6. Missing metadata placeholders
+4. Empty or thin subsections
+5. Problem Statement supporting evidence/statistics & ≤0.5 page cap
+6. Ch 1 Background ≤1.5 pages; Ch 2 ≥5 pages Diploma / ≥7 pages Higher Diploma (≤10 pages)
+7. Abstract ≤350 words single block & 3–8 keywords
+8. In-text APA citations matching >=10 verifiable references
+9. Remind student of KMTC May 2024 <=10% plagiarism similarity ceiling.
 
 METADATA:
 ${metaText}

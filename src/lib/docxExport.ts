@@ -4,16 +4,15 @@ import {
   Document,
   Footer,
   ImageRun,
-  LeaderType,
   NumberFormat,
   Packer,
   PageBreak,
   PageNumber,
   Paragraph,
   ShadingType,
-  TabStopType,
   Table,
   TableCell,
+  TableLayoutType,
   TableRow,
   TextRun,
   WidthType,
@@ -33,11 +32,15 @@ import { renderChapter4ChartToPng } from './chartToPng';
 
 // Exact KMTC/QP-04/PRD/GUD (May 2024) dimensions in twips (1 in = 1440 twips, 1 mm = 56.6929 twips)
 const mm = (val: number) => Math.round((val / 25.4) * 1440);
-const A4_WIDTH = mm(210); // 11906
-const A4_HEIGHT = mm(297); // 16838
-const MARGIN_LEFT = mm(40); // 2268 (~1.57 in)
-const MARGIN_OTHER = mm(25); // 1417 (~0.98 in)
-const CONTENT_WIDTH = A4_WIDTH - MARGIN_LEFT - MARGIN_OTHER; // 8221 twips
+const A4_WIDTH = mm(210); // 11906 twips
+const A4_HEIGHT = mm(297); // 16838 twips
+const MARGIN_LEFT = mm(40); // 2268 twips (~1.57 in)
+const MARGIN_OTHER = mm(25); // 1417 twips (~0.98 in)
+const CONTENT_WIDTH = A4_WIDTH - MARGIN_LEFT - MARGIN_OTHER; // 8221 twips (~145mm / 5.71 in printable width)
+
+// Map/image bounded max width: ~5.45 in (524px at 96dpi) safely inside 145mm printable width (<= 15.2cm / 6.0 in)
+const MAX_IMAGE_WIDTH_PX = 524;
+const MAX_IMAGE_HEIGHT_PX = 640;
 
 function dataUrlToUint8(dataUrl: string): Uint8Array {
   const base64 = dataUrl.split(',')[1] ?? '';
@@ -57,8 +60,7 @@ function getImageDimensions(dataUrl: string): Promise<{ width: number; height: n
 }
 
 function imgTypeFromMime(mime: string): 'png' | 'jpg' {
-  if (mime.includes('png')) return 'png';
-  return 'jpg';
+  return mime.includes('png') ? 'png' : 'jpg';
 }
 
 export async function generateKmtcDocx(
@@ -66,10 +68,12 @@ export async function generateKmtcDocx(
   settings: AppSettings
 ): Promise<{ blob: Blob; fileName: string }> {
   const meta = draft.metadata;
-  const fontSizeHalfPt = settings.fontSize * 2; // 11pt=22, 12pt=24
+  const fontSizeHalfPt = settings.fontSize * 2;
   const bodyAlign =
     settings.bodyAlignment === 'left' ? AlignmentType.LEFT : AlignmentType.JUSTIFIED;
   const isProposal = meta.studyType === 'Proposal';
+  const tocBlueHex = (settings.tocNumberColorHex || '#2B6CB0').replace('#', '').toUpperCase();
+  const showTocNumbers = settings.showTocPageNumbers !== false;
 
   const makeRun = (
     text: string,
@@ -87,18 +91,27 @@ export async function generateKmtcDocx(
   const makeBodyP = (text: string, spacingAfter = 120) =>
     new Paragraph({
       alignment: bodyAlign,
-      spacing: { line: 480, after: spacingAfter }, // Double spaced
+      spacing: { line: 480, after: spacingAfter },
       children: [makeRun(text)],
     });
 
   const makeSingleP = (
     text: string,
-    opts?: { align?: (typeof AlignmentType)[keyof typeof AlignmentType]; bold?: boolean; italics?: boolean; after?: number; before?: number }
+    opts?: {
+      align?: (typeof AlignmentType)[keyof typeof AlignmentType];
+      bold?: boolean;
+      italics?: boolean;
+      color?: string;
+      after?: number;
+      before?: number;
+    }
   ) =>
     new Paragraph({
       alignment: opts?.align ?? AlignmentType.LEFT,
       spacing: { line: 240, before: opts?.before ?? 0, after: opts?.after ?? 80 },
-      children: [makeRun(text, { bold: opts?.bold, italics: opts?.italics })],
+      children: [
+        makeRun(text, { bold: opts?.bold, italics: opts?.italics, color: opts?.color }),
+      ],
     });
 
   const makeChapterTitle = (title: string) =>
@@ -132,6 +145,15 @@ export async function generateKmtcDocx(
       ],
     });
 
+  const noBorders = {
+    top: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+    bottom: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+    left: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+    right: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+    insideHorizontal: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+    insideVertical: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+  };
+
   const tableBorders = {
     top: { style: BorderStyle.SINGLE, size: 6, color: '000000' },
     bottom: { style: BorderStyle.SINGLE, size: 6, color: '000000' },
@@ -146,6 +168,8 @@ export async function generateKmtcDocx(
     const colW = Math.floor(CONTENT_WIDTH / colCount);
     return new Table({
       width: { size: CONTENT_WIDTH, type: WidthType.DXA },
+      layout: TableLayoutType.FIXED,
+      columnWidths: Array(colCount).fill(colW),
       borders: tableBorders,
       rows: [
         new TableRow({
@@ -199,22 +223,44 @@ export async function generateKmtcDocx(
 
   // ========================
   // SECTION 1: COVER PAGE (Unnumbered, single-spaced, NO KMTC logo)
+  // Includes: Title, Researcher Name, Admission Number, KMTC, Department, Year
   // ========================
+  const displayYear = meta.submissionDate.trim() || meta.year || String(new Date().getFullYear());
   const coverChildren: Paragraph[] = [
-    new Paragraph({ spacing: { before: 1200, after: 200 }, alignment: AlignmentType.CENTER, children: [makeRun(syncField(meta.exactTitle, 'exactTitle').toUpperCase(), { bold: true, size: fontSizeHalfPt + 4 })] }),
-    new Paragraph({ spacing: { before: 1200, after: 120 }, alignment: AlignmentType.CENTER, children: [makeRun(syncField(meta.studentName, 'studentName').toUpperCase(), { bold: true })] }),
-    new Paragraph({ spacing: { after: 160 }, alignment: AlignmentType.CENTER, children: [makeRun(syncField(meta.admissionNumber, 'admissionNumber'), { bold: true })] }),
-    new Paragraph({ spacing: { after: 120 }, alignment: AlignmentType.CENTER, children: [makeRun(`Department of ${syncField(meta.department, 'department')}`)] }),
-    new Paragraph({ spacing: { after: 1000 }, alignment: AlignmentType.CENTER, children: [makeRun(meta.campus.trim() ? `${KMTC_INSTITUTION} — ${meta.campus.trim()}` : KMTC_INSTITUTION)] }),
+    new Paragraph({
+      spacing: { before: 1200, after: 200 },
+      alignment: AlignmentType.CENTER,
+      children: [makeRun(syncField(meta.exactTitle, 'exactTitle').toUpperCase(), { bold: true, size: fontSizeHalfPt + 4 })],
+    }),
+    new Paragraph({
+      spacing: { before: 1200, after: 120 },
+      alignment: AlignmentType.CENTER,
+      children: [makeRun(syncField(meta.studentName, 'studentName').toUpperCase(), { bold: true })],
+    }),
+    new Paragraph({
+      spacing: { after: 160 },
+      alignment: AlignmentType.CENTER,
+      children: [makeRun(syncField(meta.admissionNumber, 'admissionNumber'), { bold: true })],
+    }),
+    new Paragraph({
+      spacing: { after: 100 },
+      alignment: AlignmentType.CENTER,
+      children: [makeRun(meta.campus.trim() ? `${KMTC_INSTITUTION} — ${meta.campus.trim()}` : KMTC_INSTITUTION, { bold: true })],
+    }),
+    new Paragraph({
+      spacing: { after: 900 },
+      alignment: AlignmentType.CENTER,
+      children: [makeRun(`Department of ${syncField(meta.department, 'department')}`)],
+    }),
     new Paragraph({
       alignment: AlignmentType.CENTER,
-      spacing: { line: 260, before: 600, after: 1200 },
+      spacing: { line: 260, before: 600, after: 1100 },
       children: [makeRun(getSubmissionStatement(meta))],
     }),
     new Paragraph({
       alignment: AlignmentType.CENTER,
-      spacing: { line: 240, before: 800 },
-      children: [makeRun(syncField(meta.submissionDate, 'submissionDate'), { bold: true })],
+      spacing: { line: 240, before: 700 },
+      children: [makeRun(displayYear, { bold: true })],
     }),
   ];
 
@@ -247,36 +293,89 @@ export async function generateKmtcDocx(
     )
   );
 
-  // Dedication & Acknowledgement (Dissertation / Case Study only)
-  if (!isProposal) {
+  // Dedication (Dissertation/Case Study OR if user explicitly entered it)
+  if (!isProposal || draft.dedication.trim()) {
     prelimChildren.push(new Paragraph({ children: [new PageBreak()] }));
     prelimChildren.push(makeChapterTitle('DEDICATION'));
     prelimChildren.push(makeBodyP(draft.dedication.trim() || '[VERIFY: dedication — maximum 25 words]'));
+  }
 
+  // Acknowledgement (Dissertation/Case Study OR if user explicitly entered it)
+  if (!isProposal || draft.acknowledgement.trim()) {
     prelimChildren.push(new Paragraph({ children: [new PageBreak()] }));
     prelimChildren.push(makeChapterTitle('ACKNOWLEDGEMENT'));
     prelimChildren.push(makeBodyP(draft.acknowledgement.trim() || '[VERIFY: acknowledgement — maximum 200 words]'));
   }
 
-  // Dynamic Table of Contents (built strictly after chapters finalized)
+  // Dynamic Table of Contents — Fixed-layout borderless 2-column table for guaranteed cross-device right alignment (WPS Android / Word / LibreOffice)
+  // Honours ON/OFF page-numbering toggle and light-blue numbers/figures!
   const tocEntries = buildDynamicTOC(draft);
+  const tocNumColW = 900;
+  const tocLabelColW = CONTENT_WIDTH - tocNumColW;
+
   prelimChildren.push(new Paragraph({ children: [new PageBreak()] }));
   prelimChildren.push(makeChapterTitle('TABLE OF CONTENTS'));
-  for (const entry of tocEntries) {
-    prelimChildren.push(
-      new Paragraph({
-        tabStops: [{ type: TabStopType.RIGHT, position: CONTENT_WIDTH, leader: LeaderType.DOT }],
-        indent: entry.level === 2 ? { left: 360 } : undefined,
-        spacing: { line: 260, after: entry.level === 1 ? 80 : 40 },
-        children: [
-          makeRun(`${entry.label}\t${entry.pageLabel}`, {
-            bold: entry.level === 1,
-            size: fontSizeHalfPt - (entry.level === 2 ? 1 : 0),
-          }),
-        ],
-      })
-    );
-  }
+  prelimChildren.push(
+    new Table({
+      width: { size: CONTENT_WIDTH, type: WidthType.DXA },
+      layout: TableLayoutType.FIXED,
+      columnWidths: [tocLabelColW, tocNumColW],
+      borders: noBorders,
+      rows: tocEntries.map(
+        (entry) =>
+          new TableRow({
+            children: [
+              new TableCell({
+                width: { size: tocLabelColW, type: WidthType.DXA },
+                borders: {
+                  bottom: {
+                    style: BorderStyle.DOTTED,
+                    size: 2,
+                    color: 'BBBBBB',
+                  },
+                },
+                children: [
+                  new Paragraph({
+                    indent: entry.level === 2 ? { left: 320 } : undefined,
+                    spacing: { line: 240, before: entry.level === 1 ? 60 : 20, after: 40 },
+                    children: [
+                      makeRun(entry.label, {
+                        bold: entry.level === 1,
+                        size: fontSizeHalfPt - (entry.level === 2 ? 1 : 0),
+                        color: entry.isFigureOrTable ? tocBlueHex : '000000',
+                      }),
+                    ],
+                  }),
+                ],
+              }),
+              new TableCell({
+                width: { size: tocNumColW, type: WidthType.DXA },
+                borders: {
+                  bottom: {
+                    style: BorderStyle.DOTTED,
+                    size: 2,
+                    color: 'BBBBBB',
+                  },
+                },
+                children: [
+                  new Paragraph({
+                    alignment: AlignmentType.RIGHT,
+                    spacing: { line: 240, before: entry.level === 1 ? 60 : 20, after: 40 },
+                    children: [
+                      makeRun(showTocNumbers ? entry.pageLabel : '', {
+                        bold: entry.level === 1,
+                        size: fontSizeHalfPt - (entry.level === 2 ? 1 : 0),
+                        color: tocBlueHex, // Light-blue page numbers
+                      }),
+                    ],
+                  }),
+                ],
+              }),
+            ],
+          })
+      ),
+    })
+  );
 
   // List of Tables & List of Figures (Dissertation / Case Study)
   if (!isProposal) {
@@ -285,15 +384,45 @@ export async function generateKmtcDocx(
     if (draft.chapter4Tables.length === 0) {
       prelimChildren.push(makeSingleP('No tables recorded yet.'));
     } else {
-      for (const tbl of draft.chapter4Tables) {
-        prelimChildren.push(
-          new Paragraph({
-            tabStops: [{ type: TabStopType.RIGHT, position: CONTENT_WIDTH, leader: LeaderType.DOT }],
-            spacing: { line: 280, after: 80 },
-            children: [makeRun(`Table ${tbl.number}: ${tbl.title}\t${'[' + tbl.number + ']'}`)],
-          })
-        );
-      }
+      prelimChildren.push(
+        new Table({
+          width: { size: CONTENT_WIDTH, type: WidthType.DXA },
+          layout: TableLayoutType.FIXED,
+          columnWidths: [tocLabelColW, tocNumColW],
+          borders: noBorders,
+          rows: draft.chapter4Tables.map(
+            (tbl) =>
+              new TableRow({
+                children: [
+                  new TableCell({
+                    width: { size: tocLabelColW, type: WidthType.DXA },
+                    children: [
+                      new Paragraph({
+                        spacing: { line: 260, after: 60 },
+                        children: [
+                          makeRun(`Table ${tbl.number}: `, { bold: true, color: tocBlueHex }),
+                          makeRun(tbl.title),
+                        ],
+                      }),
+                    ],
+                  }),
+                  new TableCell({
+                    width: { size: tocNumColW, type: WidthType.DXA },
+                    children: [
+                      new Paragraph({
+                        alignment: AlignmentType.RIGHT,
+                        spacing: { line: 260, after: 60 },
+                        children: [
+                          makeRun(showTocNumbers ? tbl.number : '', { bold: true, color: tocBlueHex }),
+                        ],
+                      }),
+                    ],
+                  }),
+                ],
+              })
+          ),
+        })
+      );
     }
 
     prelimChildren.push(new Paragraph({ children: [new PageBreak()] }));
@@ -302,15 +431,45 @@ export async function generateKmtcDocx(
     if (figs.length === 0) {
       prelimChildren.push(makeSingleP('No figures recorded yet.'));
     } else {
-      for (const fig of figs) {
-        prelimChildren.push(
-          new Paragraph({
-            tabStops: [{ type: TabStopType.RIGHT, position: CONTENT_WIDTH, leader: LeaderType.DOT }],
-            spacing: { line: 280, after: 80 },
-            children: [makeRun(`Figure ${fig.figureNumber}: ${fig.figureCaption}\t${'[' + fig.figureNumber + ']'}`)],
-          })
-        );
-      }
+      prelimChildren.push(
+        new Table({
+          width: { size: CONTENT_WIDTH, type: WidthType.DXA },
+          layout: TableLayoutType.FIXED,
+          columnWidths: [tocLabelColW, tocNumColW],
+          borders: noBorders,
+          rows: figs.map(
+            (fig) =>
+              new TableRow({
+                children: [
+                  new TableCell({
+                    width: { size: tocLabelColW, type: WidthType.DXA },
+                    children: [
+                      new Paragraph({
+                        spacing: { line: 260, after: 60 },
+                        children: [
+                          makeRun(`Figure ${fig.figureNumber}: `, { bold: true, color: tocBlueHex }),
+                          makeRun(fig.figureCaption),
+                        ],
+                      }),
+                    ],
+                  }),
+                  new TableCell({
+                    width: { size: tocNumColW, type: WidthType.DXA },
+                    children: [
+                      new Paragraph({
+                        alignment: AlignmentType.RIGHT,
+                        spacing: { line: 260, after: 60 },
+                        children: [
+                          makeRun(showTocNumbers ? fig.figureNumber : '', { bold: true, color: tocBlueHex }),
+                        ],
+                      }),
+                    ],
+                  }),
+                ],
+              })
+          ),
+        })
+      );
     }
   }
 
@@ -357,7 +516,12 @@ export async function generateKmtcDocx(
     new Paragraph({
       alignment: bodyAlign,
       spacing: { line: 240, after: 200 },
-      children: [makeRun(abstractBlock || `[VERIFY: abstract — single-spaced unparagraphed block, max 350 words, ${isProposal ? 'future' : 'past'} tense]`)],
+      children: [
+        makeRun(
+          abstractBlock ||
+            `[VERIFY: abstract — single-spaced unparagraphed block, max 350 words, ${isProposal ? 'future' : 'past'} tense]`
+        ),
+      ],
     })
   );
   prelimChildren.push(
@@ -381,7 +545,6 @@ export async function generateKmtcDocx(
     if (idx > 0) mainChildren.push(new Paragraph({ children: [new PageBreak()] }));
     mainChildren.push(makeChapterTitle(getChapterHeading(ch, meta.studyType)));
 
-    // Strictly skip empty headings so we NEVER output stacked empty headings
     const chSections = draft.sections.filter(
       (s) => s.chapter === ch && s.content.trim().length > 0
     );
@@ -401,7 +564,6 @@ export async function generateKmtcDocx(
         mainChildren.push(makeBodyP(p));
       }
 
-      // Inject objectives cleanly after 1.5 if user added them structurally
       if (s.number === '1.5' && (draft.broadObjective.trim() || draft.specificObjectives.length > 0)) {
         if (draft.broadObjective.trim() && !s.content.includes(draft.broadObjective.trim())) {
           mainChildren.push(makeSubHeading('Broad objective'));
@@ -418,14 +580,25 @@ export async function generateKmtcDocx(
 
     // Chapter 4 Dynamic Tables & Charts
     if (ch === 4 && draft.chapter4Tables.length > 0) {
+      if (draft.isIllustrativeDataMode) {
+        mainChildren.push(
+          makeSingleP(
+            'WATERMARK — ILLUSTRATIVE DRAFT DATA ONLY: Replace the simulated figures below with actual coded field data before submission.',
+            { bold: true, italics: true, color: '9B7B3C', after: 140 }
+          )
+        );
+      }
+
       for (const tbl of draft.chapter4Tables) {
         const total = tbl.rows.reduce((sum, r) => sum + (Number(r.frequency) || 0), 0) || 1;
         // Table title strictly ABOVE table
         mainChildren.push(
-          makeSingleP(`Table ${tbl.number}: ${tbl.title}${tbl.isIllustrative ? ' (Illustrative draft — replace with field data)' : ''}`, {
-            bold: true,
-            before: 200,
-            after: 80,
+          new Paragraph({
+            spacing: { line: 240, before: 200, after: 80 },
+            children: [
+              makeRun(`Table ${tbl.number}: `, { bold: true, color: tocBlueHex }),
+              makeRun(`${tbl.title}${tbl.isIllustrative ? ' [Illustrative Draft]' : ''}`, { bold: true }),
+            ],
           })
         );
 
@@ -460,10 +633,13 @@ export async function generateKmtcDocx(
               })
             );
             mainChildren.push(
-              makeSingleP(`Figure ${tbl.figureNumber}: ${tbl.figureCaption}`, {
-                italics: true,
-                align: AlignmentType.CENTER,
-                after: 140,
+              new Paragraph({
+                alignment: AlignmentType.CENTER,
+                spacing: { line: 240, after: 140 },
+                children: [
+                  makeRun(`Figure ${tbl.figureNumber}: `, { italics: true, bold: true, color: tocBlueHex }),
+                  makeRun(tbl.figureCaption, { italics: true }),
+                ],
               })
             );
           }
@@ -481,14 +657,14 @@ export async function generateKmtcDocx(
   mainChildren.push(makeChapterTitle('REFERENCES'));
   const { cleaned: cleanRefs } = cleanReferencesList(draft.references);
   if (cleanRefs.length === 0) {
-    mainChildren.push(makeSingleP('[VERIFY: Add APA 7th edition references in alphabetical order.]'));
+    mainChildren.push(makeSingleP('[VERIFY: Add at least 10 verifiable APA 7th edition references in alphabetical order.]'));
   } else {
     for (const ref of cleanRefs) {
       mainChildren.push(
         new Paragraph({
           alignment: AlignmentType.LEFT,
           indent: { left: 720, hanging: 720 },
-          spacing: { line: 240, after: 120 }, // Single-spaced APA hanging indent
+          spacing: { line: 240, after: 120 },
           children: [makeRun(ref)],
         })
       );
@@ -559,11 +735,19 @@ export async function generateKmtcDocx(
     });
   }
 
-  // Questionnaire
+  // Questionnaire (includes locked sample note)
   if (draft.questionnaire && draft.questionnaire.sections.length > 0) {
     mainChildren.push(new Paragraph({ children: [new PageBreak()] }));
     mainChildren.push(makeChapterTitle(`APPENDIX ${toRomanUpper(appendixIndex++)}: DATA COLLECTION TOOL (QUESTIONNAIRE)`));
-    mainChildren.push(makeSingleP(draft.questionnaire.title, { bold: true, after: 80 }));
+    mainChildren.push(makeSingleP(draft.questionnaire.title, { bold: true, after: 60 }));
+    if (draft.metadata.calculatedSampleN.trim()) {
+      mainChildren.push(
+        makeSingleP(
+          `Locked Target Sample Size: n = ${draft.metadata.calculatedSampleN}${draft.metadata.targetPopulationN.trim() ? ` (from N = ${draft.metadata.targetPopulationN})` : ''} — ${draft.metadata.sampleSizeFormula}.`,
+          { italics: true, color: tocBlueHex, after: 80 }
+        )
+      );
+    }
     if (draft.questionnaire.instructions) {
       mainChildren.push(makeSingleP(draft.questionnaire.instructions, { italics: true, after: 140 }));
     }
@@ -578,13 +762,12 @@ export async function generateKmtcDocx(
     }
   }
 
-  // Map(s) of the Study Area — real uploaded Google Maps screenshots at full width
+  // Map(s) of the Study Area — bounded max width (~141–152mm / <=6.0 in) safely inside A4 margins
   for (const mapImg of draft.appendices.studyAreaMaps) {
     mainChildren.push(new Paragraph({ children: [new PageBreak()] }));
     mainChildren.push(makeChapterTitle(`APPENDIX ${toRomanUpper(appendixIndex++)}: MAP OF THE STUDY AREA`));
     const dims = await getImageDimensions(mapImg.dataUrl);
-    const maxW = 510;
-    const scale = Math.min(maxW / dims.width, 640 / dims.height);
+    const scale = Math.min(MAX_IMAGE_WIDTH_PX / dims.width, MAX_IMAGE_HEIGHT_PX / dims.height);
     mainChildren.push(
       new Paragraph({
         alignment: AlignmentType.CENTER,
@@ -609,13 +792,12 @@ export async function generateKmtcDocx(
     );
   }
 
-  // Approval / Authorization Letter(s) — each on its own separate page
+  // Approval / Authorization Letter(s) — bounded cleanly within A4 printable area
   for (const letter of draft.appendices.approvalLetters) {
     mainChildren.push(new Paragraph({ children: [new PageBreak()] }));
     mainChildren.push(makeChapterTitle(`APPENDIX ${toRomanUpper(appendixIndex++)}: APPROVAL / AUTHORIZATION LETTER`));
     const dims = await getImageDimensions(letter.dataUrl);
-    const maxW = 510;
-    const scale = Math.min(maxW / dims.width, 680 / dims.height);
+    const scale = Math.min(MAX_IMAGE_WIDTH_PX / dims.width, MAX_IMAGE_HEIGHT_PX / dims.height);
     mainChildren.push(
       new Paragraph({
         alignment: AlignmentType.CENTER,
@@ -641,7 +823,7 @@ export async function generateKmtcDocx(
     sections: [
       {
         properties: { page: pagePropsBase },
-        children: coverChildren, // Unnumbered cover page (no footer)
+        children: coverChildren,
       },
       {
         properties: {

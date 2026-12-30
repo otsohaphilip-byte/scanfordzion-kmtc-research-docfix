@@ -1,13 +1,18 @@
-import { AppSettings, DraftDocument } from '../types/kmtc';
+import { AppSettings, DraftDocument, HistoryLogEntry } from '../types/kmtc';
 
 const DRAFTS_KEY = 'kmtc_docfix_drafts_v1';
 const ACTIVE_ID_KEY = 'kmtc_docfix_active_id_v1';
 const SETTINGS_KEY = 'kmtc_docfix_settings_v1';
+const HISTORY_KEY = 'kmtc_docfix_history_v1';
 
 export const DEFAULT_SETTINGS: AppSettings = {
   bodyAlignment: 'justified',
   fontSize: 12,
   defaultFormula: 'Yamane',
+  showTocPageNumbers: true,
+  tocNumberColorHex: '#2B6CB0', // Clear readable light-blue for TOC numbers & figures
+  internalDraftTargetPct: 35,
+  internalHumanizationTargetPct: 75,
 };
 
 export function loadDrafts(): DraftDocument[] {
@@ -58,6 +63,33 @@ export function loadSettings(): AppSettings {
 export function saveSettings(settings: AppSettings): void {
   try {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadHistory(): HistoryLogEntry[] {
+  try {
+    const raw = localStorage.getItem(HISTORY_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveHistory(entries: HistoryLogEntry[]): void {
+  try {
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(entries.slice(0, 60)));
+  } catch {
+    // ignore
+  }
+}
+
+export function clearHistory(): void {
+  try {
+    localStorage.removeItem(HISTORY_KEY);
   } catch {
     // ignore
   }

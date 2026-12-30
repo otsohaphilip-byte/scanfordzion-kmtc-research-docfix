@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Check, AlertCircle } from 'lucide-react';
+import { Check, AlertCircle, Lock } from 'lucide-react';
 import { DraftDocument, SampleFormula } from '../types/kmtc';
 import { calculateSampleSize } from '../lib/kmtcRules';
 import { ModalShell } from './ModalShell';
@@ -10,6 +10,7 @@ interface SampleSizeModalProps {
     formula: SampleFormula;
     N: string;
     n: string;
+    manualOverride: boolean;
     e: string;
     p: string;
     z: string;
@@ -24,16 +25,19 @@ export const SampleSizeModal: React.FC<SampleSizeModalProps> = ({
   onClose,
 }) => {
   const m = draft.metadata;
-  const [formula, setFormula] = useState<SampleFormula>(m.sampleSizeFormula || 'Yamane');
+  const [formula, setFormula] = useState<SampleFormula>(
+    m.manualSampleOverride ? 'Manual' : m.sampleSizeFormula || 'Yamane'
+  );
   const [popN, setPopN] = useState(m.targetPopulationN || '');
+  const [manualN, setManualN] = useState(m.manualSampleOverride ? m.calculatedSampleN : '');
   const [errorE, setErrorE] = useState(m.marginOfError || '0.05');
   const [propP, setPropP] = useState(m.proportionP || '0.5');
   const [zScore, setZScore] = useState(m.zScore || '1.96');
   const [savedNotice, setSavedNotice] = useState(false);
 
   const result = useMemo(
-    () => calculateSampleSize(formula, popN, errorE, propP, zScore),
-    [formula, popN, errorE, propP, zScore]
+    () => calculateSampleSize(formula, popN, errorE, propP, zScore, manualN),
+    [formula, popN, errorE, propP, zScore, manualN]
   );
 
   const numericN = Number(popN);
@@ -41,8 +45,8 @@ export const SampleSizeModal: React.FC<SampleSizeModalProps> = ({
 
   return (
     <ModalShell
-      title="Sample Size Calculator"
-      subtitle="Saves dynamic N and n directly into Chapter 3 (3.7)"
+      title="Sample Size Calculator & Lock"
+      subtitle="Locks n across Chapter 3 (3.7), Questionnaire notes, and Chapters 4–5"
       onClose={onClose}
       wide
       footer={
@@ -50,11 +54,11 @@ export const SampleSizeModal: React.FC<SampleSizeModalProps> = ({
           <span className="text-xs text-[#655B5D]">
             {result.nFinal > 0 ? (
               <>
-                Computed sample: <strong className="font-mono text-[#6D1B2A]">n = {result.nFinal}</strong>
+                Locked sample: <strong className="font-mono text-[#6D1B2A]">n = {result.nFinal}</strong>
                 {result.N ? <> from <span className="font-mono">N = {result.N}</span></> : null}
               </>
             ) : (
-              'Enter N to compute exact substitution'
+              'Enter N or a Manual Override n (e.g., 20)'
             )}
           </span>
           <div className="flex gap-2">
@@ -73,6 +77,7 @@ export const SampleSizeModal: React.FC<SampleSizeModalProps> = ({
                   formula,
                   N: popN.trim(),
                   n: String(result.nFinal),
+                  manualOverride: formula === 'Manual',
                   e: errorE,
                   p: propP,
                   z: zScore,
@@ -83,48 +88,49 @@ export const SampleSizeModal: React.FC<SampleSizeModalProps> = ({
               }}
               className="flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#6D1B2A] px-5 text-sm font-semibold text-white hover:bg-[#541420] disabled:opacity-45"
             >
-              {savedNotice ? <Check className="h-4 w-4" /> : null}
-              {savedNotice ? 'Inserted in Ch 3' : 'Insert into Chapter 3'}
+              {savedNotice ? <Check className="h-4 w-4" /> : <Lock className="h-3.5 w-3.5" />}
+              {savedNotice ? 'Locked in Ch 3 & Tools' : 'Lock n & Insert into Ch 3'}
             </button>
           </div>
         </div>
       }
     >
       <div className="space-y-5">
-        <div className="grid grid-cols-3 gap-1 rounded-xl bg-stone-100 p-1">
-          {(['Yamane', 'Fisher', 'Cochran'] as SampleFormula[]).map((f) => (
+        <div className="grid grid-cols-4 gap-1 rounded-xl bg-stone-100 p-1">
+          {(['Yamane', 'Fisher', 'Cochran', 'Manual'] as SampleFormula[]).map((f) => (
             <button
               key={f}
               type="button"
               onClick={() => setFormula(f)}
-              className={`min-h-[44px] rounded-lg px-2 text-sm font-semibold transition-colors ${
+              className={`min-h-[44px] rounded-lg px-2 text-xs font-semibold transition-colors sm:text-sm ${
                 formula === f
                   ? 'bg-[#6D1B2A] text-white shadow-sm'
                   : 'text-[#655B5D] hover:text-[#1D1819]'
               }`}
             >
-              {f}
+              {f === 'Manual' ? 'Manual n' : f}
             </button>
           ))}
         </div>
 
         <p className="text-xs text-[#655B5D]">
-          {formula === 'Yamane' && 'Yamane (1967): n = N / (1 + N × e²). Recommended when the target population N < 100.'}
-          {formula === 'Fisher' && 'Fisher et al. (1998): n = Z²pq / d², with finite-population correction automatically applied when N < 10,000.'}
+          {formula === 'Yamane' && 'Yamane (1967): n = N / (1 + N × e²). Recommended when target population N < 100.'}
+          {formula === 'Fisher' && 'Fisher et al. (1998): n = Z²pq / d², with finite-population correction when N < 10,000.'}
           {formula === 'Cochran' && 'Cochran (1977): n₀ = Z²pq / e², with finite-population modification when N is provided.'}
+          {formula === 'Manual' && 'Manual Override: lock an exact supervisor-approved sample size (e.g., n = 20) consistently across Chapter 3, Questionnaire notes, and Chapters 4–5.'}
         </p>
 
-        {recommendYamane && formula !== 'Yamane' && (
+        {recommendYamane && formula !== 'Yamane' && formula !== 'Manual' && (
           <div className="flex items-start gap-2 rounded-xl border border-[#C5A059]/50 bg-[#FBF6EB] p-3 text-xs text-[#543E14]">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#9B7B3C]" />
             <span>
               Your target population N = {numericN} is under 100. Consider switching to{' '}
-              <button
-                type="button"
-                onClick={() => setFormula('Yamane')}
-                className="font-semibold underline"
-              >
+              <button type="button" onClick={() => setFormula('Yamane')} className="font-semibold underline">
                 Yamane’s formula
+              </button>{' '}
+              or{' '}
+              <button type="button" onClick={() => setFormula('Manual')} className="font-semibold underline">
+                Manual n
               </button>.
             </span>
           </div>
@@ -140,72 +146,90 @@ export const SampleSizeModal: React.FC<SampleSizeModalProps> = ({
               min={1}
               value={popN}
               onChange={(e) => setPopN(e.target.value)}
-              placeholder="Supports N < 100 or larger"
+              placeholder={formula === 'Manual' ? 'Optional (for reference)' : 'Supports N < 100 or larger'}
               className="min-h-[44px] w-full rounded-xl border border-stone-300 bg-white px-3.5 text-sm font-mono tabular-nums focus:border-[#6D1B2A] focus:outline-none"
             />
           </label>
-          <label className="block">
-            <span className="mb-1 block text-xs font-semibold text-[#1D1819]">
-              Error (e / d)
-            </span>
-            <input
-              type="number"
-              step="0.01"
-              min="0.01"
-              max="0.2"
-              value={errorE}
-              onChange={(e) => setErrorE(e.target.value)}
-              className="min-h-[44px] w-full rounded-xl border border-stone-300 bg-white px-3 text-sm font-mono tabular-nums focus:border-[#6D1B2A] focus:outline-none"
-            />
-          </label>
-          {formula !== 'Yamane' && (
-            <label className="block">
-              <span className="mb-1 block text-xs font-semibold text-[#1D1819]">
-                Confidence (Z)
-              </span>
-              <select
-                value={zScore}
-                onChange={(e) => setZScore(e.target.value)}
-                className="min-h-[44px] w-full rounded-xl border border-stone-300 bg-white px-2 text-sm font-mono focus:border-[#6D1B2A] focus:outline-none"
-              >
-                <option value="1.645">90% (1.645)</option>
-                <option value="1.96">95% (1.96)</option>
-                <option value="2.576">99% (2.576)</option>
-              </select>
-            </label>
-          )}
-          {formula !== 'Yamane' && (
+
+          {formula === 'Manual' ? (
             <label className="col-span-2 block">
               <span className="mb-1 block text-xs font-semibold text-[#1D1819]">
-                Estimated Proportion (p)
+                Manual Locked Sample Size (n)
               </span>
               <input
                 type="number"
-                step="0.05"
-                min="0.05"
-                max="0.95"
-                value={propP}
-                onChange={(e) => setPropP(e.target.value)}
-                className="min-h-[44px] w-full rounded-xl border border-stone-300 bg-white px-3.5 text-sm font-mono tabular-nums focus:border-[#6D1B2A] focus:outline-none"
+                min={1}
+                value={manualN}
+                onChange={(e) => setManualN(e.target.value)}
+                placeholder="e.g., 20"
+                className="min-h-[44px] w-full rounded-xl border border-[#6D1B2A] bg-[#F6ECEE]/40 px-3.5 text-sm font-mono font-bold tabular-nums focus:border-[#6D1B2A] focus:outline-none"
               />
             </label>
+          ) : (
+            <label className="block">
+              <span className="mb-1 block text-xs font-semibold text-[#1D1819]">
+                Error (e / d)
+              </span>
+              <input
+                type="number"
+                step="0.01"
+                min="0.01"
+                max="0.2"
+                value={errorE}
+                onChange={(e) => setErrorE(e.target.value)}
+                className="min-h-[44px] w-full rounded-xl border border-stone-300 bg-white px-3 text-sm font-mono tabular-nums focus:border-[#6D1B2A] focus:outline-none"
+              />
+            </label>
+          )}
+
+          {formula !== 'Yamane' && formula !== 'Manual' && (
+            <>
+              <label className="block">
+                <span className="mb-1 block text-xs font-semibold text-[#1D1819]">
+                  Confidence (Z)
+                </span>
+                <select
+                  value={zScore}
+                  onChange={(e) => setZScore(e.target.value)}
+                  className="min-h-[44px] w-full rounded-xl border border-stone-300 bg-white px-2 text-sm font-mono focus:border-[#6D1B2A] focus:outline-none"
+                >
+                  <option value="1.645">90% (1.645)</option>
+                  <option value="1.96">95% (1.96)</option>
+                  <option value="2.576">99% (2.576)</option>
+                </select>
+              </label>
+              <label className="col-span-2 block">
+                <span className="mb-1 block text-xs font-semibold text-[#1D1819]">
+                  Estimated Proportion (p)
+                </span>
+                <input
+                  type="number"
+                  step="0.05"
+                  min="0.05"
+                  max="0.95"
+                  value={propP}
+                  onChange={(e) => setPropP(e.target.value)}
+                  className="min-h-[44px] w-full rounded-xl border border-stone-300 bg-white px-3.5 text-sm font-mono tabular-nums focus:border-[#6D1B2A] focus:outline-none"
+                />
+              </label>
+            </>
           )}
         </div>
 
         <div className="grid grid-cols-2 gap-3 rounded-2xl border border-[#6D1B2A]/20 bg-[#F6ECEE] p-4">
           <div>
-            <div className="text-xs font-medium text-[#6D1B2A]">Required Sample Size (n)</div>
+            <div className="text-xs font-medium text-[#6D1B2A]">Locked Sample Size (n)</div>
             <div className="mt-1 font-mono text-3xl font-bold text-[#6D1B2A] tabular-nums">
               {result.nFinal > 0 ? result.nFinal : '—'}
             </div>
           </div>
           <div>
-            <div className="text-xs font-medium text-[#655B5D]">Unrounded / Method</div>
+            <div className="text-xs font-medium text-[#655B5D]">Method</div>
             <div className="mt-1 font-mono text-lg font-semibold text-[#1D1819] tabular-nums">
-              {result.nRaw > 0 ? result.nRaw.toFixed(2) : '—'}
+              {formula === 'Manual' ? 'Manual Override' : result.nRaw > 0 ? result.nRaw.toFixed(2) : '—'}
             </div>
             <div className="text-[11px] text-[#655B5D]">
-              {result.usedFpc ? 'With finite-population correction' : formula}
+              Syncs to Ch 3, Questionnaire & Ch 4–5
             </div>
           </div>
         </div>

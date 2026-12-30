@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Loader2, Check, Sparkles, AlertTriangle } from 'lucide-react';
+import { Loader2, Check, Sparkles, AlertTriangle, FileText } from 'lucide-react';
 import {
   AuditIssue,
   DocumentSection,
@@ -8,21 +8,26 @@ import {
 } from '../types/kmtc';
 import {
   cleanReferencesList,
+  computeComplianceChecks,
   countWords,
   getActiveChapters,
-  getChapterHeading,
   getBlueprintSections,
+  getChapterHeading,
+  isUnverifiedReference,
+  uid,
 } from '../lib/kmtcRules';
 import { ModalShell } from './ModalShell';
 
-/* ============ TITLE HELPER ============ */
+/* ============ TITLE HELPER + TITLE-ONLY FULL DRAFT MODE ============ */
 export const TitleHelperModal: React.FC<{
   draft: DraftDocument;
   onApplyTitle: (title: string) => void;
+  onTitleOnlyGenerate: (title: string, generatedPayload: Record<string, unknown>) => void;
   onClose: () => void;
-}> = ({ draft, onApplyTitle, onClose }) => {
+}> = ({ draft, onApplyTitle, onTitleOnlyGenerate, onClose }) => {
   const [topic, setTopic] = useState(draft.metadata.exactTitle);
   const [loading, setLoading] = useState(false);
+  const [fullLoading, setFullLoading] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState<{
     critique: string;
@@ -53,12 +58,37 @@ export const TitleHelperModal: React.FC<{
     }
   };
 
+  const runTitleOnlyFullDraft = async () => {
+    if (!topic.trim()) return;
+    setFullLoading(true);
+    setError('');
+    try {
+      const res = await fetch('/api/generate-section', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          task: 'title-only-full-draft',
+          metadata: { ...draft.metadata, exactTitle: topic.trim() },
+          extraInput: topic.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Title-only full draft failed.');
+      onTitleOnlyGenerate(topic.trim(), data);
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not generate full draft.');
+    } finally {
+      setFullLoading(false);
+    }
+  };
+
   const words = countWords(topic);
 
   return (
     <ModalShell
-      title="Title Helper"
-      subtitle="Craft focused 15–20 word KMTC titles (check checklist limit of 15 words if required by your dept)"
+      title="Title Helper & Title-Only Draft"
+      subtitle="Craft 15–20 word KMTC titles or generate a complete draft directly from a title"
       onClose={onClose}
       wide
       footer={
@@ -85,7 +115,7 @@ export const TitleHelperModal: React.FC<{
           <span className="mb-1.5 flex justify-between text-xs font-semibold text-[#1D1819]">
             <span>Your Working Title or Topic Idea</span>
             <span className={`font-mono ${words >= 15 && words <= 20 ? 'text-emerald-700' : 'text-[#9B7B3C]'}`}>
-              {words} words
+              {words} words (target: 15–20)
             </span>
           </span>
           <textarea
@@ -96,15 +126,29 @@ export const TitleHelperModal: React.FC<{
             className="w-full rounded-xl border border-stone-300 p-3 text-sm focus:border-[#6D1B2A] focus:outline-none"
           />
         </label>
-        <button
-          type="button"
-          disabled={loading || !topic.trim()}
-          onClick={runHelper}
-          className="flex min-h-[44px] items-center gap-2 rounded-xl bg-[#6D1B2A] px-5 text-sm font-semibold text-white disabled:opacity-50"
-        >
-          {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
-          Audit & Suggest 15–20 Word Titles
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            disabled={loading || fullLoading || !topic.trim()}
+            onClick={runHelper}
+            className="flex min-h-[44px] items-center gap-2 rounded-xl bg-[#6D1B2A] px-4 text-sm font-semibold text-white disabled:opacity-50"
+          >
+            {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+            Suggest 15–20 Word Titles
+          </button>
+          <button
+            type="button"
+            disabled={fullLoading || loading || !topic.trim()}
+            onClick={runTitleOnlyFullDraft}
+            className="flex min-h-[44px] items-center gap-2 rounded-xl border border-[#C5A059] bg-[#FBF6EB] px-4 text-sm font-semibold text-[#543E14] disabled:opacity-50"
+          >
+            {fullLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileText className="h-4 w-4" />}
+            {fullLoading ? 'Generating Full Draft…' : 'Title-Only Full Draft'}
+          </button>
+        </div>
+        <p className="text-[11px] text-[#655B5D]">
+          Title-Only Mode generates preliminary pages, active chapters with in-text APA citations, Problem Statement evidence prompts, and ≥10 references targeting your study type ({draft.metadata.studyType}). Unfilled personal fields stay flagged as <span className="font-mono">[VERIFY: field_name]</span>.
+        </p>
         {error && <p className="text-xs text-red-700">{error}</p>}
         {result && (
           <div className="space-y-3">
@@ -124,11 +168,10 @@ export const TitleHelperModal: React.FC<{
                     onClick={() => {
                       setTopic(s.title);
                       onApplyTitle(s.title);
-                      onClose();
                     }}
                     className="mt-2.5 inline-flex min-h-[38px] items-center gap-1 rounded-lg bg-[#F6ECEE] px-3 text-xs font-semibold text-[#6D1B2A] hover:bg-[#6D1B2A] hover:text-white transition-colors"
                   >
-                    <Check className="h-3.5 w-3.5" /> Use this title
+                    <Check className="h-3.5 w-3.5" /> Select this title
                   </button>
                 </div>
               ))}
@@ -150,6 +193,9 @@ export const ReferencesModal: React.FC<{
   const [loading, setLoading] = useState(false);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
+
+  const lines = rawText.split('\n').map((l) => l.trim()).filter(Boolean);
+  const unverified = lines.filter(isUnverifiedReference);
 
   const localClean = () => {
     const { cleaned, removedCount } = cleanReferencesList(rawText);
@@ -183,17 +229,17 @@ export const ReferencesModal: React.FC<{
     }
   };
 
-  const lines = rawText.split('\n').map((l) => l.trim()).filter(Boolean);
-
   return (
     <ModalShell
       title="References Manager"
-      subtitle="APA 7th · Alphabetical A–Z · Single-spaced · Hanging indent · Junk stripped"
+      subtitle="APA 7th · Target ≥10 verifiable references · A–Z · Single-spaced · Hanging indent"
       onClose={onClose}
       wide
       footer={
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="text-xs text-[#655B5D] tabular-nums">{lines.length} reference(s)</span>
+          <span className={`text-xs font-medium tabular-nums ${lines.length >= 10 && unverified.length === 0 ? 'text-emerald-700' : 'text-[#9B7B3C]'}`}>
+            {lines.length}/10+ ref(s){unverified.length > 0 ? ` · ${unverified.length} unverified flagged` : ''}
+          </span>
           <div className="flex gap-2">
             <button type="button" onClick={onClose} className="min-h-[44px] rounded-xl border border-stone-300 bg-white px-4 text-sm font-medium">
               Cancel
@@ -215,7 +261,7 @@ export const ReferencesModal: React.FC<{
     >
       <div className="space-y-3">
         <p className="text-xs text-[#655B5D]">
-          Paste one reference per line. Placeholders like <span className="font-mono">[insert ...]</span>, UI labels, and frequency lines are automatically stripped.
+          Paste one APA reference per line. Entries lacking a year or marked <span className="font-mono">[VERIFY]</span> are flagged automatically so you can verify them in your library database before submission.
         </p>
         <div className="flex flex-wrap gap-2">
           <button
@@ -232,9 +278,14 @@ export const ReferencesModal: React.FC<{
             className="flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#6D1B2A] px-3.5 text-xs font-semibold text-white disabled:opacity-50"
           >
             {loading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-            Deep APA Format & Clean
+            Deep APA Format & Audit
           </button>
         </div>
+        {unverified.length > 0 && (
+          <div className="rounded-xl border border-[#C5A059]/45 bg-[#FBF6EB] p-3 text-xs text-[#543E14]">
+            <strong>{unverified.length} unverified/incomplete reference(s) detected:</strong> Verify author, year, and source before submission.
+          </div>
+        )}
         {status && <p className="text-xs font-medium text-emerald-700">{status}</p>}
         {error && <p className="text-xs text-red-700">{error}</p>}
         <textarea
@@ -276,7 +327,7 @@ export const Chapter5Modal: React.FC<{
         body: JSON.stringify({
           task: 'chapter5',
           metadata: draft.metadata,
-          context: `Objectives:\n${draft.specificObjectives.join('\n')}\n\nChapter 4 findings:\n${ch4Summary}`,
+          context: `Objectives:\n${draft.specificObjectives.join('\n')}\n\nAbstract:\n${draft.abstract}\n\nChapter 4 findings (n=${draft.metadata.calculatedSampleN || 'unset'}):\n${ch4Summary}`,
           extraInput: notes,
         }),
       });
@@ -295,7 +346,7 @@ export const Chapter5Modal: React.FC<{
   return (
     <ModalShell
       title="Chapter 5 Maker"
-      subtitle="Discussion, Conclusions & Recommendations (past tense, linked to objectives)"
+      subtitle="Discussion, Conclusions & Recommendations aligned with Abstract & Chapter 4"
       onClose={onClose}
       wide
       footer={
@@ -358,12 +409,14 @@ export const Chapter5Modal: React.FC<{
   );
 };
 
-/* ============ FIX DOCUMENT (AUDIT) ============ */
+/* ============ FIX DOCUMENT (AUDIT + LIVE COMPLIANCE CHECK) ============ */
 export const FixDocumentModal: React.FC<{
   draft: DraftDocument;
+  internalDraftPct: number;
+  internalHumanizationPct: number;
   onApplyAbstract: (abstract: string) => void;
   onClose: () => void;
-}> = ({ draft, onApplyAbstract, onClose }) => {
+}> = ({ draft, internalDraftPct, internalHumanizationPct, onApplyAbstract, onClose }) => {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [audit, setAudit] = useState<{
@@ -371,6 +424,8 @@ export const FixDocumentModal: React.FC<{
     issues: AuditIssue[];
     fixedAbstract: string;
   } | null>(null);
+
+  const complianceItems = computeComplianceChecks(draft, internalDraftPct, internalHumanizationPct);
 
   const runAudit = async () => {
     setLoading(true);
@@ -398,8 +453,8 @@ export const FixDocumentModal: React.FC<{
 
   return (
     <ModalShell
-      title="Fix Document & Rule Check"
-      subtitle={`Audits heading order, British spelling, ${draft.metadata.studyType === 'Proposal' ? 'future' : 'past'} tense & May 2024 rules`}
+      title="Fix Document & Compliance Check"
+      subtitle={`Order, spelling, length caps, citations, plagiarism ceiling & ${draft.metadata.studyType === 'Proposal' ? 'future' : 'past'} tense`}
       onClose={onClose}
       wide
       footer={
@@ -411,6 +466,31 @@ export const FixDocumentModal: React.FC<{
       }
     >
       <div className="space-y-4">
+        <div className="divide-y divide-stone-100 rounded-2xl border border-stone-200 bg-white px-4">
+          {complianceItems.map((c) => (
+            <div key={c.id} className="flex items-start justify-between gap-3 py-3 text-xs">
+              <div className="min-w-0">
+                <div className="font-semibold text-[#1D1819]">{c.label}</div>
+                <div className="mt-0.5 text-[#655B5D]">{c.rule}</div>
+              </div>
+              <div className="shrink-0 text-right">
+                <span
+                  className={`font-semibold ${
+                    c.status === 'pass'
+                      ? 'text-emerald-700'
+                      : c.status === 'fail'
+                      ? 'text-red-700'
+                      : 'text-[#9B7B3C]'
+                  }`}
+                >
+                  {c.status === 'pass' ? '✓ Pass' : c.status === 'fail' ? '✕ Over/Missing' : 'Review'}
+                </span>
+                <div className="mt-0.5 font-mono text-[11px] text-[#655B5D]">{c.actual}</div>
+              </div>
+            </div>
+          ))}
+        </div>
+
         <button
           type="button"
           disabled={loading}
@@ -418,7 +498,7 @@ export const FixDocumentModal: React.FC<{
           className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-[#6D1B2A] px-5 text-sm font-semibold text-white disabled:opacity-50"
         >
           {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
-          {loading ? 'Auditing against KMTC May 2024…' : 'Run Full Order, Spelling & Rule Check'}
+          {loading ? 'Auditing prose & rules…' : 'Run Deep Order, Spelling & Citation Audit'}
         </button>
         {error && <p className="text-xs text-red-700">{error}</p>}
         {audit && (
@@ -472,8 +552,9 @@ export const ChapterStudioModal: React.FC<{
   mode: 'chapter-builder' | 'proposal-mode' | 'dissertation-mode' | 'complete-proposal';
   draft: DraftDocument;
   onUpdateDraft: (updater: (d: DraftDocument) => DraftDocument) => void;
+  onLogAction: (action: string, status: 'generated' | 'saved') => void;
   onClose: () => void;
-}> = ({ mode, draft, onUpdateDraft, onClose }) => {
+}> = ({ mode, draft, onUpdateDraft, onLogAction, onClose }) => {
   const targetType: StudyType =
     mode === 'proposal-mode'
       ? 'Proposal'
@@ -542,6 +623,7 @@ export const ChapterStudioModal: React.FC<{
           updatedAt: new Date().toISOString(),
         };
       });
+      onLogAction(`Drafted Chapter ${ch} (${targetType})`, 'generated');
       setStatus(`${chHeading} drafted cleanly. ${data.summaryNote ?? ''}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Drafting failed.');
@@ -585,7 +667,6 @@ export const ChapterStudioModal: React.FC<{
       }
     >
       <div className="space-y-4">
-        {/* Preliminary Fields for Dissertation / Abstract */}
         <div className="space-y-3 rounded-2xl border border-stone-200 bg-[#FAF8F6] p-4">
           <label className="block">
             <span className="mb-1 flex justify-between text-xs font-semibold text-[#1D1819]">
@@ -609,37 +690,87 @@ export const ChapterStudioModal: React.FC<{
             placeholder="Key words (3 to 8 keywords, comma-separated)"
             className="min-h-[40px] w-full rounded-xl border border-stone-300 bg-white px-3 text-xs"
           />
-          {targetType !== 'Proposal' && (
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <label className="block">
-                <span className="mb-1 flex justify-between text-xs font-semibold">
-                  <span>Dedication</span>
-                  <span className="font-mono text-[#655B5D]">{countWords(draft.dedication)}/25w</span>
-                </span>
-                <textarea
-                  rows={2}
-                  value={draft.dedication}
-                  onChange={(e) => onUpdateDraft((p) => ({ ...p, dedication: e.target.value }))}
-                  className="w-full rounded-xl border border-stone-300 bg-white p-2 text-xs"
-                />
-              </label>
-              <label className="block">
-                <span className="mb-1 flex justify-between text-xs font-semibold">
-                  <span>Acknowledgement</span>
-                  <span className="font-mono text-[#655B5D]">{countWords(draft.acknowledgement)}/200w</span>
-                </span>
-                <textarea
-                  rows={2}
-                  value={draft.acknowledgement}
-                  onChange={(e) => onUpdateDraft((p) => ({ ...p, acknowledgement: e.target.value }))}
-                  className="w-full rounded-xl border border-stone-300 bg-white p-2 text-xs"
-                />
-              </label>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <label className="block">
+              <span className="mb-1 flex justify-between text-xs font-semibold">
+                <span>Dedication</span>
+                <span className="font-mono text-[#655B5D]">{countWords(draft.dedication)}/25w</span>
+              </span>
+              <textarea
+                rows={2}
+                value={draft.dedication}
+                onChange={(e) => onUpdateDraft((p) => ({ ...p, dedication: e.target.value }))}
+                placeholder="Brief dedication (≤25 words)"
+                className="w-full rounded-xl border border-stone-300 bg-white p-2 text-xs"
+              />
+            </label>
+            <label className="block">
+              <span className="mb-1 flex justify-between text-xs font-semibold">
+                <span>Acknowledgement</span>
+                <span className="font-mono text-[#655B5D]">{countWords(draft.acknowledgement)}/200w</span>
+              </span>
+              <textarea
+                rows={2}
+                value={draft.acknowledgement}
+                onChange={(e) => onUpdateDraft((p) => ({ ...p, acknowledgement: e.target.value }))}
+                placeholder="Acknowledgements (≤200 words)"
+                className="w-full rounded-xl border border-stone-300 bg-white p-2 text-xs"
+              />
+            </label>
+          </div>
+          <p className="text-[11px] text-[#655B5D]">
+            Tip: Add alphabetical abbreviations (e.g., FP, ERC, MCH) only for terms used in your text.
+          </p>
+          <button
+            type="button"
+            onClick={() =>
+              onUpdateDraft((p) => ({
+                ...p,
+                abbreviations: [...p.abbreviations, { id: uid('ab'), term: '', meaning: '' }],
+              }))
+            }
+            className="text-xs font-semibold text-[#6D1B2A] hover:underline"
+          >
+            + Add Abbreviation ({draft.abbreviations.length})
+          </button>
+          {draft.abbreviations.length > 0 && (
+            <div className="space-y-1.5">
+              {draft.abbreviations.map((ab) => (
+                <div key={ab.id} className="flex gap-2">
+                  <input
+                    type="text"
+                    value={ab.term}
+                    onChange={(e) =>
+                      onUpdateDraft((p) => ({
+                        ...p,
+                        abbreviations: p.abbreviations.map((x) =>
+                          x.id === ab.id ? { ...x, term: e.target.value } : x
+                        ),
+                      }))
+                    }
+                    placeholder="Acronym"
+                    className="w-24 rounded-lg border border-stone-300 bg-white px-2 py-1.5 text-xs font-mono"
+                  />
+                  <input
+                    type="text"
+                    value={ab.meaning}
+                    onChange={(e) =>
+                      onUpdateDraft((p) => ({
+                        ...p,
+                        abbreviations: p.abbreviations.map((x) =>
+                          x.id === ab.id ? { ...x, meaning: e.target.value } : x
+                        ),
+                      }))
+                    }
+                    placeholder="Full meaning"
+                    className="flex-1 rounded-lg border border-stone-300 bg-white px-2 py-1.5 text-xs"
+                  />
+                </div>
+              ))}
             </div>
           )}
         </div>
 
-        {/* Chapter Switcher */}
         <div className="flex flex-wrap gap-1.5 rounded-xl bg-stone-100 p-1">
           {activeChapters.map((ch) => (
             <button

@@ -1,5 +1,6 @@
 import {
   ChecklistItem,
+  ComplianceCheckItem,
   DocStats,
   DocumentSection,
   DraftDocument,
@@ -31,6 +32,7 @@ export function createEmptyMetadata(defaults?: Partial<MetadataState>): Metadata
     sampleSizeFormula: defaults?.sampleSizeFormula ?? 'Yamane',
     targetPopulationN: '',
     calculatedSampleN: '',
+    manualSampleOverride: false,
     marginOfError: '0.05',
     proportionP: '0.5',
     zScore: '1.96',
@@ -171,6 +173,28 @@ export function countWords(text: string | undefined | null): number {
   return cleaned.split(/\s+/).filter(Boolean).length;
 }
 
+export function countInTextCitations(text: string): number {
+  if (!text.trim()) return 0;
+  // Matches APA parenthetical e.g. (World Health Organization, 2022) or (Mwangi et al., 2021) or Author (2020)
+  const paren = text.match(/\([A-Z][A-Za-z&.\s'-]{1,50},\s*(?:19|20)\d{2}[a-z]?(?:;\s*[A-Z][A-Za-z&.\s'-]{1,50},\s*(?:19|20)\d{2}[a-z]?)*\)/g) ?? [];
+  const narrative = text.match(/\b[A-Z][A-Za-z'-]+(?:\s+et\s+al\.)?\s+\((?:19|20)\d{2}[a-z]?\)/g) ?? [];
+  return paren.length + narrative.length;
+}
+
+export function isUnverifiedReference(ref: string): boolean {
+  const lower = ref.toLowerCase();
+  const hasYear = /\b(19|20)\d{2}[a-z]?\b/.test(ref);
+  return (
+    !hasYear ||
+    lower.includes('[verify') ||
+    lower.includes('unverified') ||
+    lower.includes('doi pending') ||
+    lower.includes('tbd') ||
+    lower.includes('lorem') ||
+    lower.includes('placeholder')
+  );
+}
+
 export function getSubmissionStatement(meta: MetadataState): string {
   const award = syncField(meta.awardLevel, 'awardLevel');
   const prog = syncField(meta.programmeFullName, 'programmeFullName');
@@ -232,7 +256,8 @@ export function calculateSampleSize(
   populationInput: string,
   marginInput = '0.05',
   proportionInput = '0.5',
-  zInput = '1.96'
+  zInput = '1.96',
+  manualSampleInput = ''
 ): SampleSizeCalculationResult {
   const Nparsed = Number(populationInput);
   const N = Number.isFinite(Nparsed) && Nparsed > 0 ? Math.round(Nparsed) : null;
@@ -240,6 +265,34 @@ export function calculateSampleSize(
   const p = Math.min(0.99, Math.max(0.01, Number(proportionInput) || 0.5));
   const q = Number((1 - p).toFixed(4));
   const z = Number(zInput) || 1.96;
+
+  if (formula === 'Manual') {
+    const manualN = Math.max(0, Math.round(Number(manualSampleInput) || 0));
+    const stepsText =
+      manualN > 0
+        ? [
+            `Manual sample size specification (supervisor-approved / purposive or census lock):`,
+            N ? `Target population: N = ${N}.` : 'Target population: [VERIFY: targetPopulationN].',
+            `Locked sample size: n = ${manualN} participants.`,
+            `Justification: This sample size was manually specified and locked consistently across Chapter 3, the questionnaire instructions, and Chapter 4–5 reporting.`,
+          ].join('\n')
+        : 'Enter a manual sample size (e.g., n = 20) to lock it across Chapter 3, Questionnaire, and Chapters 4–5.';
+    return {
+      formula: 'Manual',
+      N,
+      e,
+      p,
+      z,
+      nRaw: manualN,
+      nFinal: manualN,
+      usedFpc: false,
+      stepsText,
+      warning:
+        manualN > 0 && manualN < 30
+          ? 'Manual sample n < 30 locked. Confirm justification (e.g., qualitative saturation, census, or case series) with your KMTC supervisor.'
+          : undefined,
+    };
+  }
 
   if (formula === 'Yamane') {
     const safeN = N ?? 0;
@@ -308,7 +361,7 @@ export function calculateSampleSize(
         nFinal,
         usedFpc: true,
         stepsText,
-        warning: N < 100 ? 'For N < 100, Yamane’s formula is also commonly recommended under KMTC supervision.' : undefined,
+        warning: N < 100 ? 'For N < 100, Yamane’s formula or Manual Override is also commonly used under KMTC supervision.' : undefined,
       };
     }
     const nFinal = Math.ceil(n0);
@@ -352,7 +405,6 @@ export function calculateSampleSize(
 
 const JUNK_REF_PATTERNS = [
   /\[insert[^\]]*\]/i,
-  /\[verify[^\]]*\]/i,
   /click here/i,
   /docfix/i,
   /download final word/i,
@@ -370,16 +422,13 @@ export function cleanReferencesList(rawInput: string[] | string): {
   cleaned: string[];
   removedCount: number;
 } {
-  const lines = Array.isArray(rawInput)
-    ? rawInput
-    : rawInput.split(/\n+/);
-
+  const lines = Array.isArray(rawInput) ? rawInput : rawInput.split(/\n+/);
   const seen = new Set<string>();
   const cleaned: string[] = [];
   let removedCount = 0;
 
   for (const raw of lines) {
-    let line = raw
+    const line = raw
       .replace(/^[\s•\-*\d.)]+(?=[A-Z])/, '')
       .replace(/\s+/g, ' ')
       .trim();
@@ -388,7 +437,6 @@ export function cleanReferencesList(rawInput: string[] | string): {
       if (raw.trim()) removedCount++;
       continue;
     }
-
     if (JUNK_REF_PATTERNS.some((pat) => pat.test(line))) {
       removedCount++;
       continue;
@@ -414,22 +462,41 @@ export function computeDocStats(draft: DraftDocument): DocStats {
   const acknowledgementWords = countWords(draft.acknowledgement);
 
   const activeChapters = getActiveChapters(draft.metadata.studyType);
-  const bodyWords = draft.sections
-    .filter((s) => activeChapters.includes(s.chapter))
-    .reduce((acc, s) => acc + countWords(s.content), 0)
-    + countWords(draft.broadObjective)
-    + draft.specificObjectives.reduce((a, b) => a + countWords(b), 0)
-    + draft.researchQuestions.reduce((a, b) => a + countWords(b), 0)
-    + abstractWords
-    + (isProposal ? 0 : dedicationWords + acknowledgementWords);
+  const activeSections = draft.sections.filter((s) => activeChapters.includes(s.chapter));
+  const combinedBodyText = activeSections.map((s) => s.content).join('\n');
 
-  // Preliminary pages count (excluding unnumbered cover page)
-  let prelimPages = 0;
-  prelimPages += 1; // Declaration
-  if (!isProposal) {
-    prelimPages += 1; // Dedication
-    prelimPages += 1; // Acknowledgement
-  }
+  const bodyWords =
+    activeSections.reduce((acc, s) => acc + countWords(s.content), 0) +
+    countWords(draft.broadObjective) +
+    draft.specificObjectives.reduce((a, b) => a + countWords(b), 0) +
+    draft.researchQuestions.reduce((a, b) => a + countWords(b), 0) +
+    abstractWords +
+    (isProposal ? 0 : dedicationWords + acknowledgementWords);
+
+  const bgText = draft.sections.find((s) => s.number === '1.1')?.content ?? '';
+  const probText = draft.sections.find((s) => s.number === '1.2')?.content ?? '';
+  const ch2Words = draft.sections
+    .filter((s) => s.chapter === 2)
+    .reduce((acc, s) => acc + countWords(s.content), 0);
+
+  const ch1BackgroundPages = Number((countWords(bgText) / 290).toFixed(2));
+  const ch1ProblemPages = Number((countWords(probText) / 290).toFixed(2));
+  const ch2Pages = Number((ch2Words / 290).toFixed(2));
+
+  const isHigherDip = draft.metadata.awardLevel.toLowerCase().includes('higher');
+  const ch2MinPages = isHigherDip ? 7 : 5;
+  const ch2MaxPages = 10;
+
+  // Statement of the problem evidence check: numbers/percentages or citation years
+  const problemHasEvidence =
+    countWords(probText) > 25 && (/\d+%|\b\d{1,3}(,\d{3})*\b|\(\w+.*\d{4}\)/.test(probText));
+
+  const unverifiedRefCount = draft.references.filter(isUnverifiedReference).length;
+  const inTextCitationCount = countInTextCitations(combinedBodyText);
+
+  let prelimPages = 1; // Declaration
+  if (!isProposal || draft.dedication.trim()) prelimPages += 1;
+  if (!isProposal || draft.acknowledgement.trim()) prelimPages += 1;
   prelimPages += 1; // TOC
   if (!isProposal) {
     prelimPages += 1; // List of Tables
@@ -439,14 +506,13 @@ export function computeDocStats(draft: DraftDocument): DocStats {
   prelimPages += 1; // Definition of Terms
   prelimPages += 1; // Abstract
 
-  // Estimate main pages (double-spaced TNR 11/12pt A4 with 40mm left margin holds ~290 words/page)
   const prosePages = Math.max(
     activeChapters.length,
     Math.ceil(Math.max(bodyWords - abstractWords, 1) / 290)
   );
   const refPages = draft.references.length > 0 ? Math.max(1, Math.ceil(draft.references.length / 16)) : 0;
   const chartPages = draft.chapter4Tables.length > 0 ? Math.ceil(draft.chapter4Tables.length / 2) : 0;
-  let appendixPages = 2; // Work plan + budget
+  let appendixPages = 2;
   if (draft.appendices.participantInfoSheet.trim()) appendixPages++;
   if (draft.appendices.consentForm.trim()) appendixPages++;
   if (draft.questionnaire) appendixPages++;
@@ -462,15 +528,110 @@ export function computeDocStats(draft: DraftDocument): DocStats {
     mainPages,
     totalPages: 1 + prelimPages + mainPages,
     bodyWords,
+    ch1BackgroundPages,
+    ch1ProblemPages,
+    ch2Pages,
     abstractWords,
     dedicationWords,
     acknowledgementWords,
     referenceCount: draft.references.length,
+    unverifiedRefCount,
+    inTextCitationCount,
+    ch4TableCount: draft.chapter4Tables.length,
     maxPages,
     maxWords,
+    ch2MinPages,
+    ch2MaxPages,
     overPageCap: mainPages > maxPages,
     overWordCap: bodyWords > maxWords,
+    problemHasEvidence,
   };
+}
+
+export function computeComplianceChecks(
+  draft: DraftDocument,
+  internalDraftPct = 35,
+  internalHumanizationPct = 75
+): ComplianceCheckItem[] {
+  const s = computeDocStats(draft);
+  const isProposal = draft.metadata.studyType === 'Proposal';
+
+  const items: ComplianceCheckItem[] = [
+    {
+      id: 'plagiarism_ceiling',
+      label: 'Plagiarism Ceiling (KMTC May 2024)',
+      status: 'warn',
+      actual: `Internal review targets: ${internalDraftPct}% draft / ${internalHumanizationPct}% humanised`,
+      rule: 'KMTC mandates ≤10% plagiarism similarity (internal targets are for draft review only).',
+    },
+    {
+      id: 'page_word_cap',
+      label: `${draft.metadata.studyType} Length Cap`,
+      status: s.overPageCap || s.overWordCap ? 'fail' : 'pass',
+      actual: `${s.mainPages} pages · ${s.bodyWords.toLocaleString()} words (excl. refs)`,
+      rule: isProposal ? '≤15 pages / ≤4,500 words (future tense)' : '≤30 pages / ≤9,000 words (past tense Ch 1–3)',
+    },
+    {
+      id: 'abstract_cap',
+      label: 'Abstract Length',
+      status: s.abstractWords === 0 ? 'warn' : s.abstractWords <= 350 ? 'pass' : 'fail',
+      actual: `${s.abstractWords} words`,
+      rule: 'Single-spaced unparagraphed block, ≤350 words, 3–8 keywords.',
+    },
+    {
+      id: 'ch1_bg',
+      label: 'Chapter 1 Background Length',
+      status: s.ch1BackgroundPages === 0 ? 'warn' : s.ch1BackgroundPages <= 1.5 ? 'pass' : 'fail',
+      actual: `${s.ch1BackgroundPages} page(s) est.`,
+      rule: 'Checklist cap: ≤1.5 pages (~435 words).',
+    },
+    {
+      id: 'ch1_problem',
+      label: 'Problem Statement Length & Evidence',
+      status:
+        s.ch1ProblemPages === 0
+          ? 'warn'
+          : s.ch1ProblemPages <= 0.55 && s.problemHasEvidence
+          ? 'pass'
+          : 'warn',
+      actual: `${s.ch1ProblemPages} page(s) · ${s.problemHasEvidence ? 'Evidence detected' : 'Needs stats/evidence'}`,
+      rule: '≤0.5 page and must include supporting evidence/statistics.',
+    },
+    {
+      id: 'ch2_lit',
+      label: 'Chapter 2 Literature Review Length',
+      status:
+        s.ch2Pages === 0
+          ? 'warn'
+          : s.ch2Pages >= s.ch2MinPages && s.ch2Pages <= s.ch2MaxPages
+          ? 'pass'
+          : 'warn',
+      actual: `${s.ch2Pages} page(s) est.`,
+      rule: `≥${s.ch2MinPages} pages (${draft.metadata.awardLevel || 'Diploma/Higher Dip'}) and ≤${s.ch2MaxPages} pages.`,
+    },
+    {
+      id: 'citations_refs',
+      label: 'In-Text Citations & APA References',
+      status:
+        s.referenceCount >= 10 && s.unverifiedRefCount === 0 && s.inTextCitationCount >= 3
+          ? 'pass'
+          : 'warn',
+      actual: `${s.referenceCount} refs (${s.unverifiedRefCount} unverified) · ${s.inTextCitationCount} in-text`,
+      rule: 'Target ≥10 verifiable, single-spaced hanging-indent APA A–Z references.',
+    },
+  ];
+
+  if (!isProposal) {
+    items.push({
+      id: 'ch4_count',
+      label: 'Chapter 4 Tables & Graphs Minimum',
+      status: s.ch4TableCount >= 5 ? 'pass' : 'fail',
+      actual: `${s.ch4TableCount} table(s)/chart(s)`,
+      rule: 'At least 5 varied tables/graphs reconciling to 100.0% with captions.',
+    });
+  }
+
+  return items;
 }
 
 export function toRoman(num: number): string {
@@ -492,6 +653,7 @@ export interface TocEntry {
   label: string;
   level: 1 | 2;
   pageLabel: string;
+  isFigureOrTable?: boolean;
 }
 
 export function buildDynamicTOC(draft: DraftDocument): TocEntry[] {
@@ -500,14 +662,16 @@ export function buildDynamicTOC(draft: DraftDocument): TocEntry[] {
   let rPage = 1;
 
   entries.push({ label: 'DECLARATION', level: 1, pageLabel: toRoman(rPage++) });
-  if (!isProposal) {
+  if (!isProposal || draft.dedication.trim()) {
     entries.push({ label: 'DEDICATION', level: 1, pageLabel: toRoman(rPage++) });
+  }
+  if (!isProposal || draft.acknowledgement.trim()) {
     entries.push({ label: 'ACKNOWLEDGEMENT', level: 1, pageLabel: toRoman(rPage++) });
   }
   entries.push({ label: 'TABLE OF CONTENTS', level: 1, pageLabel: toRoman(rPage++) });
   if (!isProposal) {
-    entries.push({ label: 'LIST OF TABLES', level: 1, pageLabel: toRoman(rPage++) });
-    entries.push({ label: 'LIST OF FIGURES', level: 1, pageLabel: toRoman(rPage++) });
+    entries.push({ label: 'LIST OF TABLES', level: 1, pageLabel: toRoman(rPage++), isFigureOrTable: true });
+    entries.push({ label: 'LIST OF FIGURES', level: 1, pageLabel: toRoman(rPage++), isFigureOrTable: true });
   }
   entries.push({ label: 'ABBREVIATIONS, ACRONYMS AND SYMBOLS', level: 1, pageLabel: toRoman(rPage++) });
   entries.push({ label: 'DEFINITION OF TERMS', level: 1, pageLabel: toRoman(rPage++) });
@@ -526,18 +690,16 @@ export function buildDynamicTOC(draft: DraftDocument): TocEntry[] {
       pageLabel: String(aPage),
     });
 
-    // Strictly take sections belonging to THIS chapter only (prevents nested chapter bugs)
     const chSections = draft.sections.filter(
       (s) => s.chapter === ch && s.content.trim().length > 0
     );
     let chWords = 0;
     for (const s of chSections) {
-      const subHeading = `${s.number} ${s.heading}`.trim();
-      entries.push({ label: subHeading, level: 2, pageLabel: String(aPage) });
+      entries.push({ label: `${s.number} ${s.heading}`.trim(), level: 2, pageLabel: String(aPage) });
       chWords += countWords(s.content);
       if (chWords >= 280) {
         aPage += Math.floor(chWords / 280);
-        chWords = chWords % 280;
+        chWords %= 280;
       }
     }
     aPage += 1;
@@ -553,6 +715,8 @@ export function buildDynamicTOC(draft: DraftDocument): TocEntry[] {
 export function computeMissingChecklist(draft: DraftDocument): ChecklistItem[] {
   const m = draft.metadata;
   const isProposal = m.studyType === 'Proposal';
+  const unverifiedRefs = draft.references.filter(isUnverifiedReference).length;
+
   const items: ChecklistItem[] = [
     {
       id: 'admission_number',
@@ -596,12 +760,12 @@ export function computeMissingChecklist(draft: DraftDocument): ChecklistItem[] {
     },
     {
       id: 'sample_size',
-      label: 'Chapter 3 Sample Size Calculation',
+      label: 'Chapter 3 Sample Size Lock (n & N)',
       detail:
-        m.targetPopulationN && m.calculatedSampleN
-          ? `${m.sampleSizeFormula}: N = ${m.targetPopulationN}, n = ${m.calculatedSampleN}`
-          : 'Compute and save exact N and n using Yamane, Fisher, or Cochran.',
-      resolved: Boolean(m.targetPopulationN.trim() && m.calculatedSampleN.trim()),
+        m.calculatedSampleN.trim()
+          ? `${m.sampleSizeFormula}: ${m.targetPopulationN ? `N = ${m.targetPopulationN}, ` : ''}n = ${m.calculatedSampleN}`
+          : 'Compute or manually lock n (Yamane, Fisher, Cochran, or Manual override).',
+      resolved: Boolean(m.calculatedSampleN.trim()),
       actionModal: 'sample-calc',
       severity: 'required',
     },
@@ -617,12 +781,12 @@ export function computeMissingChecklist(draft: DraftDocument): ChecklistItem[] {
     },
     {
       id: 'references',
-      label: 'APA References (A–Z, Single-Spaced)',
+      label: 'APA References (≥10 verifiable, A–Z)',
       detail:
         draft.references.length > 0
-          ? `${draft.references.length} clean references`
-          : 'Add or clean references in single-spaced alphabetical APA format.',
-      resolved: draft.references.length >= 3,
+          ? `${draft.references.length} refs${unverifiedRefs > 0 ? ` (${unverifiedRefs} unverified)` : ' · verified'}`
+          : 'Add at least 10 verifiable single-spaced APA references.',
+      resolved: draft.references.length >= 10 && unverifiedRefs === 0,
       actionModal: 'references',
       severity: 'required',
     },
@@ -663,7 +827,7 @@ export function computeMissingChecklist(draft: DraftDocument): ChecklistItem[] {
     },
     {
       id: 'study_map',
-      label: 'Map of the Study Area',
+      label: 'Map of the Study Area (max 15.2cm wide)',
       detail:
         draft.appendices.studyAreaMaps.length > 0
           ? `${draft.appendices.studyAreaMaps.length} map screenshot(s) uploaded`
@@ -696,12 +860,12 @@ export function computeMissingChecklist(draft: DraftDocument): ChecklistItem[] {
       },
       {
         id: 'list_tables_figures',
-        label: 'List of Tables / Figures (Chapter 4)',
+        label: 'Chapter 4 Tables & Figures (≥5 required)',
         detail:
           draft.chapter4Tables.length > 0
-            ? `${draft.chapter4Tables.length} table(s)/chart(s) built`
-            : 'Add Chapter 4 data tables and bar/pie/line charts.',
-        resolved: draft.chapter4Tables.length > 0,
+            ? `${draft.chapter4Tables.length}/5 table(s)/chart(s) built`
+            : 'Generate at least 5 varied Chapter 4 data tables and charts.',
+        resolved: draft.chapter4Tables.length >= 5,
         actionModal: 'chapter4',
         severity: 'required',
       }
@@ -745,7 +909,9 @@ export function exportQuestionnaireCSV(q: NonNullable<DraftDocument['questionnai
 }
 
 export function exportQuestionnaireGoogleFormsText(q: NonNullable<DraftDocument['questionnaire']>): string {
-  const out: string[] = [q.title, q.instructions, ''];
+  const out: string[] = [q.title];
+  if (q.lockedSampleNote) out.push(q.lockedSampleNote);
+  out.push(q.instructions, '');
   for (const sec of q.sections) {
     out.push(`--- SECTION ${sec.code}: ${sec.title} ---`);
     sec.questions.forEach((item, idx) => {

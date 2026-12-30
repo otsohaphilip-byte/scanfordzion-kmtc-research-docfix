@@ -5,6 +5,7 @@ import {
   Calculator,
   CheckSquare,
   ClipboardList,
+  Clock,
   Download,
   Eye,
   FileCheck2,
@@ -34,21 +35,27 @@ import {
   AppSettings,
   AppTab,
   DraftDocument,
+  HistoryLogEntry,
   MetadataState,
 } from './types/kmtc';
 import {
+  cleanReferencesList,
   computeDocStats,
   computeMissingChecklist,
   createEmptyDraft,
   formatRelativeTime,
+  uid,
 } from './lib/kmtcRules';
 import {
+  clearHistory,
   clearUnpinnedDrafts,
   loadActiveDraftId,
   loadDrafts,
+  loadHistory,
   loadSettings,
   saveActiveDraftId,
   saveDrafts,
+  saveHistory,
   saveSettings,
 } from './lib/storage';
 import { generateKmtcDocx } from './lib/docxExport';
@@ -85,16 +92,15 @@ export default function App() {
   const [drafts, setDrafts] = useState<DraftDocument[]>(() => {
     const saved = loadDrafts();
     if (saved.length > 0) return saved;
-    const initial = createEmptyDraft('Proposal', {
-      bodyAlignment: loadSettings().bodyAlignment,
-      sampleSizeFormula: loadSettings().defaultFormula,
-    });
-    return [initial];
+    return [
+      createEmptyDraft('Proposal', {
+        bodyAlignment: loadSettings().bodyAlignment,
+        sampleSizeFormula: loadSettings().defaultFormula,
+      }),
+    ];
   });
-  const [activeId, setActiveId] = useState<string>(() => {
-    const savedId = loadActiveDraftId();
-    return savedId || '';
-  });
+  const [activeId, setActiveId] = useState<string>(() => loadActiveDraftId() || '');
+  const [history, setHistory] = useState<HistoryLogEntry[]>(() => loadHistory());
   const [tab, setTab] = useState<AppTab>('home');
   const [modal, setModal] = useState<ActiveModal>(null);
   const [toast, setToast] = useState<string>('');
@@ -119,9 +125,31 @@ export default function App() {
     saveSettings(settings);
   }, [settings]);
 
+  useEffect(() => {
+    saveHistory(history);
+  }, [history]);
+
   const showToast = (msg: string) => {
     setToast(msg);
     setTimeout(() => setToast((cur) => (cur === msg ? '' : cur)), 2800);
+  };
+
+  // Lightweight anonymized activity log — NEVER stores deleted student names, admission numbers, titles, or prose!
+  const logActivity = (
+    action: string,
+    exportStatus: HistoryLogEntry['exportStatus'],
+    overrideType?: string,
+    overrideDept?: string
+  ) => {
+    const entry: HistoryLogEntry = {
+      id: uid('log'),
+      action,
+      timestamp: new Date().toISOString(),
+      studyType: overrideType ?? activeDraft.metadata.studyType,
+      courseDepartment: overrideDept ?? (activeDraft.metadata.department.trim() || 'Unspecified'),
+      exportStatus,
+    };
+    setHistory((prev) => [entry, ...prev].slice(0, 60));
   };
 
   const updateActiveDraft = (updater: (prev: DraftDocument) => DraftDocument) => {
@@ -133,6 +161,14 @@ export default function App() {
   const stats = useMemo(() => computeDocStats(activeDraft), [activeDraft]);
   const checklist = useMemo(() => computeMissingChecklist(activeDraft), [activeDraft]);
   const unresolvedCount = checklist.filter((c) => !c.resolved).length;
+
+  const handleToggleTocNumbers = () => {
+    setSettings((prev) => {
+      const next = { ...prev, showTocPageNumbers: !prev.showTocPageNumbers };
+      showToast(`TOC page numbers turned ${next.showTocPageNumbers ? 'ON' : 'OFF'}`);
+      return next;
+    });
+  };
 
   const handleQuickDownload = async () => {
     if (quickDownloading) return;
@@ -147,6 +183,7 @@ export default function App() {
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
+      logActivity('Exported Word (.docx)', 'exported');
       showToast('Downloaded editable .docx file');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Export failed');
@@ -162,6 +199,7 @@ export default function App() {
     });
     setDrafts((prev) => [next, ...prev]);
     setActiveId(next.id);
+    logActivity('Created new blank draft', 'saved', 'Proposal', 'Unspecified');
     setModal('metadata');
     showToast('Created blank KMTC draft');
   };
@@ -173,6 +211,7 @@ export default function App() {
   };
 
   const handleDeleteDraft = (id: string) => {
+    const target = drafts.find((d) => d.id === id);
     setDrafts((prev) => {
       const remaining = prev.filter((d) => d.id !== id);
       if (remaining.length === 0) {
@@ -186,10 +225,12 @@ export default function App() {
       if (activeId === id) setActiveId(remaining[0].id);
       return remaining;
     });
+    logActivity('Deleted draft permanently', 'deleted', target?.metadata.studyType || 'Draft', target?.metadata.department || 'Unspecified');
     showToast('Document permanently removed');
   };
 
   const handleClearUnpinned = () => {
+    const removedCount = drafts.filter((d) => !d.pinned).length;
     const remaining = clearUnpinnedDrafts(drafts);
     if (remaining.length === 0) {
       const blank = createEmptyDraft('Proposal', {
@@ -204,6 +245,7 @@ export default function App() {
         setActiveId(remaining[0].id);
       }
     }
+    logActivity(`Cleared ${removedCount} unpinned draft(s)`, 'deleted', 'Batch', 'Unspecified');
     showToast('Cleared all unpinned client records');
   };
 
@@ -240,7 +282,7 @@ export default function App() {
     {
       id: 'title',
       title: 'Title Helper',
-      subtitle: '15–20 word titles & fix weak titles',
+      subtitle: '15–20 word titles & title-only draft',
       icon: Type,
       onClick: () => setModal('title-helper'),
     },
@@ -261,14 +303,14 @@ export default function App() {
     {
       id: 'fix',
       title: 'Fix Document',
-      subtitle: 'Order, spelling & rule check',
+      subtitle: 'Order, spelling, caps & plagiarism check',
       icon: Wrench,
       onClick: () => setModal('fix-document'),
     },
     {
       id: 'sample',
       title: 'Sample Size Calc',
-      subtitle: 'Yamane / Fisher / Cochran saved n & N',
+      subtitle: 'Yamane / Fisher / Cochran + Manual n',
       icon: Calculator,
       onClick: () => setModal('sample-calc'),
     },
@@ -282,7 +324,7 @@ export default function App() {
     {
       id: 'ch4',
       title: 'Chapter 4 Maker',
-      subtitle: 'Dynamic tables, bar/pie/line charts & text',
+      subtitle: '≥5 dynamic tables, charts & text',
       icon: BarChart3,
       onClick: () => setModal('chapter4'),
     },
@@ -296,14 +338,14 @@ export default function App() {
     {
       id: 'refs',
       title: 'References',
-      subtitle: 'APA A–Z, single-spaced, hanging indent',
+      subtitle: '≥10 APA A–Z, single-spaced, hanging',
       icon: CheckSquare,
       onClick: () => setModal('references'),
     },
     {
       id: 'appendix',
       title: 'Appendix Maker',
-      subtitle: 'Budget total, Gantt chart & maps/letters',
+      subtitle: 'Budget, Gantt chart & bounded maps',
       icon: FileSpreadsheet,
       onClick: () => setModal('appendix'),
     },
@@ -322,7 +364,6 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#F7F5F2] pb-20 text-[#1D1819]">
-      {/* Compact Sticky Top Header (<= 56px to respect mobile sticky budget) */}
       <header className="sticky top-0 z-30 border-b border-stone-200/80 bg-white/95 backdrop-blur-md">
         <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-4 px-4">
           <button
@@ -441,7 +482,7 @@ export default function App() {
               </div>
             </section>
 
-            {/* 2-Column Action Grid (14 KMTC DocFix tools) */}
+            {/* 2-Column Action Grid */}
             <section className="grid grid-cols-2 gap-3 lg:grid-cols-3">
               {actionCards.map((card) => {
                 const Icon = card.icon;
@@ -585,6 +626,50 @@ export default function App() {
               </p>
             </section>
 
+            {/* Lightweight Privacy-Safe History / Activity Log */}
+            <section className="rounded-2xl border border-stone-200 bg-white p-5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Clock className="h-4 w-4 text-[#6D1B2A]" />
+                  <h2 className="text-base font-bold text-[#1D1819]">History / Activity Log</h2>
+                </div>
+                {history.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearHistory();
+                      setHistory([]);
+                      showToast('Activity log cleared');
+                    }}
+                    className="text-xs font-medium text-[#655B5D] hover:text-red-700"
+                  >
+                    Clear Log
+                  </button>
+                )}
+              </div>
+              {history.length === 0 ? (
+                <p className="mt-2 text-xs text-[#655B5D]">
+                  No recorded actions yet. Tracks actions, timestamps, course/type, and export status without storing deleted private drafts.
+                </p>
+              ) : (
+                <div className="mt-3 max-h-56 divide-y divide-stone-100 overflow-y-auto">
+                  {history.slice(0, 15).map((entry) => (
+                    <div key={entry.id} className="flex items-center justify-between gap-3 py-2 text-xs">
+                      <div className="min-w-0">
+                        <span className="font-semibold text-[#1D1819]">{entry.action}</span>
+                        <span className="ml-1.5 text-[#655B5D]">
+                          · {entry.studyType} · {entry.courseDepartment}
+                        </span>
+                      </div>
+                      <span className="shrink-0 font-mono text-[11px] text-[#655B5D] tabular-nums">
+                        {entry.exportStatus} · {formatRelativeTime(entry.timestamp)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+
             {/* Applied KMTC Formatting Standards Card with Lock badge */}
             <section className="rounded-2xl border border-[#C5A059]/45 bg-[#FBF6EB] p-5">
               <div className="flex items-center justify-between gap-2">
@@ -596,7 +681,7 @@ export default function App() {
                 </span>
               </div>
               <p className="mt-2.5 text-xs leading-relaxed text-[#543E14]">
-                A4 paper · Left 40mm · Top/Right/Bottom 25mm · Times New Roman {settings.fontSize}pt · Double-spaced body ({settings.bodyAlignment}) · Single-spaced hanging-indent APA references · Unnumbered cover (no KMTC logo) · Roman preliminary pages (i, ii, iii) · Arabic main pages (1, 2, 3) · Right-aligned dot-leader Table of Contents.
+                A4 paper · Left 40mm · Top/Right/Bottom 25mm · Times New Roman {settings.fontSize}pt · Double-spaced body ({settings.bodyAlignment}) · Single-spaced hanging-indent APA references · Unnumbered cover (no KMTC logo) · Roman preliminary pages (i, ii, iii) · Arabic main pages (1, 2, 3) · Fixed-layout TOC ({settings.showTocPageNumbers ? 'numbers ON' : 'numbers OFF'}, light-blue figures) · KMTC ≤10% plagiarism ceiling.
               </p>
             </section>
           </>
@@ -605,7 +690,10 @@ export default function App() {
         {tab === 'upload' && (
           <UploadPanel
             draft={activeDraft}
-            onImportComplete={updateActiveDraft}
+            onImportComplete={(updater) => {
+              updateActiveDraft(updater);
+              logActivity('Uploaded & scanned file', 'saved');
+            }}
             onOpenModal={(m) => setModal(m)}
           />
         )}
@@ -615,7 +703,7 @@ export default function App() {
             <div className="rounded-2xl border border-stone-200 bg-white p-5">
               <h2 className="text-lg font-bold text-[#1D1819]">Generate & Complete</h2>
               <p className="mt-1 text-xs text-[#655B5D]">
-                Build chapters, clean APA references, calculate sample size, or create dynamic Chapter 4 tables and charts following KMTC/QP-04/PRD/GUD (May 2024).
+                Build chapters, clean APA references (≥10 verifiable), lock sample size (including manual override), or create ≥5 dynamic Chapter 4 tables and charts.
               </p>
             </div>
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
@@ -642,12 +730,20 @@ export default function App() {
           </div>
         )}
 
-        {tab === 'preview' && <DocumentPreview draft={activeDraft} settings={settings} />}
+        {tab === 'preview' && (
+          <DocumentPreview
+            draft={activeDraft}
+            settings={settings}
+            onToggleTocNumbers={handleToggleTocNumbers}
+          />
+        )}
 
         {tab === 'download' && (
           <DownloadView
             draft={activeDraft}
             settings={settings}
+            onToggleTocNumbers={handleToggleTocNumbers}
+            onExported={() => logActivity('Exported Word (.docx)', 'exported')}
             onOpenModal={(m) => setModal(m)}
           />
         )}
@@ -700,6 +796,7 @@ export default function App() {
               metadata: nextMeta,
               updatedAt: new Date().toISOString(),
             }));
+            logActivity('Updated locked metadata', 'saved', nextMeta.studyType, nextMeta.department || 'Unspecified');
             showToast('Metadata synced across all sections');
           }}
           onClose={() => setModal(null)}
@@ -740,6 +837,56 @@ export default function App() {
             }));
             showToast('Exact title updated');
           }}
+          onTitleOnlyGenerate={(title, payload) => {
+            updateActiveDraft((prev) => {
+              const rawSections = Array.isArray(payload.sections)
+                ? (payload.sections as Array<{ id?: string; chapter: number; heading: string; content: string }>)
+                : [];
+              const mergedSections = [...prev.sections];
+              rawSections.forEach((sec, idx) => {
+                const ch = Number(sec.chapter) || 1;
+                const num = sec.id || `${ch}.${idx + 1}`;
+                const found = mergedSections.findIndex((x) => x.id === num || x.number === num);
+                const nextItem = { id: num, chapter: ch, number: num, heading: sec.heading, content: sec.content };
+                if (found >= 0) mergedSections[found] = nextItem;
+                else mergedSections.push(nextItem);
+              });
+              const cleanRefs = Array.isArray(payload.references)
+                ? cleanReferencesList(payload.references as string[]).cleaned
+                : prev.references;
+              return {
+                ...prev,
+                metadata: { ...prev.metadata, exactTitle: title },
+                abstract: typeof payload.abstract === 'string' ? payload.abstract : prev.abstract,
+                keywords: typeof payload.keywords === 'string' ? payload.keywords : prev.keywords,
+                dedication: typeof payload.dedication === 'string' ? payload.dedication : prev.dedication,
+                acknowledgement: typeof payload.acknowledgement === 'string' ? payload.acknowledgement : prev.acknowledgement,
+                broadObjective: typeof payload.broadObjective === 'string' ? payload.broadObjective : prev.broadObjective,
+                specificObjectives: Array.isArray(payload.specificObjectives)
+                  ? (payload.specificObjectives as string[])
+                  : prev.specificObjectives,
+                abbreviations: Array.isArray(payload.abbreviations)
+                  ? (payload.abbreviations as Array<{ term: string; meaning: string }>).map((a) => ({
+                      id: uid('ab'),
+                      term: a.term,
+                      meaning: a.meaning,
+                    }))
+                  : prev.abbreviations,
+                definitions: Array.isArray(payload.definitions)
+                  ? (payload.definitions as Array<{ term: string; definition: string }>).map((d) => ({
+                      id: uid('df'),
+                      term: d.term,
+                      definition: d.definition,
+                    }))
+                  : prev.definitions,
+                sections: mergedSections,
+                references: cleanRefs,
+                updatedAt: new Date().toISOString(),
+              };
+            });
+            logActivity('Generated title-only full draft', 'generated');
+            showToast('Title-only full draft generated');
+          }}
           onClose={() => setModal(null)}
         />
       )}
@@ -747,27 +894,32 @@ export default function App() {
       {modal === 'sample-calc' && (
         <SampleSizeModal
           draft={activeDraft}
-          onSaveToChapter3={({ formula, N, n, e, p, z, stepsText }) => {
-            updateActiveDraft((prev) => {
-              const nextSections = prev.sections.map((s) =>
+          onSaveToChapter3={({ formula, N, n, manualOverride, e, p, z, stepsText }) => {
+            updateActiveDraft((prev) => ({
+              ...prev,
+              metadata: {
+                ...prev.metadata,
+                sampleSizeFormula: formula,
+                targetPopulationN: N,
+                calculatedSampleN: n,
+                manualSampleOverride: manualOverride,
+                marginOfError: e,
+                proportionP: p,
+                zScore: z,
+              },
+              sections: prev.sections.map((s) =>
                 s.number === '3.7' ? { ...s, content: stepsText } : s
-              );
-              return {
-                ...prev,
-                metadata: {
-                  ...prev.metadata,
-                  sampleSizeFormula: formula,
-                  targetPopulationN: N,
-                  calculatedSampleN: n,
-                  marginOfError: e,
-                  proportionP: p,
-                  zScore: z,
-                },
-                sections: nextSections,
-                updatedAt: new Date().toISOString(),
-              };
-            });
-            showToast(`Saved ${formula} (n = ${n}) to Chapter 3`);
+              ),
+              questionnaire: prev.questionnaire
+                ? {
+                    ...prev.questionnaire,
+                    lockedSampleNote: `Locked Target Sample Size: n = ${n}${N ? ` (N = ${N})` : ''} — ${formula}.`,
+                  }
+                : null,
+              updatedAt: new Date().toISOString(),
+            }));
+            logActivity(`Locked sample size n=${n} (${formula})`, 'locked');
+            showToast(`Locked ${formula} (n = ${n}) across Ch 3 & Questionnaire`);
           }}
           onClose={() => setModal(null)}
         />
@@ -782,6 +934,7 @@ export default function App() {
               questionnaire: q,
               updatedAt: new Date().toISOString(),
             }));
+            logActivity('Saved questionnaire appendix', 'saved');
             showToast('Questionnaire saved to Appendix');
           }}
           onClose={() => setModal(null)}
@@ -798,7 +951,8 @@ export default function App() {
               isIllustrativeDataMode: illustrativeMode,
               updatedAt: new Date().toISOString(),
             }));
-            showToast('Chapter 4 tables & charts saved');
+            logActivity(`Saved ${tables.length} Chapter 4 table(s)`, 'saved');
+            showToast(`Saved ${tables.length} Chapter 4 table(s) & chart(s)`);
           }}
           onClose={() => setModal(null)}
         />
@@ -816,6 +970,7 @@ export default function App() {
               }),
               updatedAt: new Date().toISOString(),
             }));
+            logActivity('Updated Chapter 5', 'saved');
             showToast('Chapter 5 saved');
           }}
           onClose={() => setModal(null)}
@@ -831,6 +986,7 @@ export default function App() {
               references: refs,
               updatedAt: new Date().toISOString(),
             }));
+            logActivity(`Cleaned ${refs.length} APA reference(s)`, 'saved');
             showToast(`Saved ${refs.length} sorted APA references`);
           }}
           onClose={() => setModal(null)}
@@ -846,6 +1002,7 @@ export default function App() {
               appendices,
               updatedAt: new Date().toISOString(),
             }));
+            logActivity('Updated appendices', 'saved');
             showToast('Appendices saved');
           }}
           onClose={() => setModal(null)}
@@ -855,12 +1012,15 @@ export default function App() {
       {modal === 'fix-document' && (
         <FixDocumentModal
           draft={activeDraft}
+          internalDraftPct={settings.internalDraftTargetPct}
+          internalHumanizationPct={settings.internalHumanizationTargetPct}
           onApplyAbstract={(abs) => {
             updateActiveDraft((prev) => ({
               ...prev,
               abstract: abs,
               updatedAt: new Date().toISOString(),
             }));
+            logActivity('Applied abstract audit fix', 'audited');
             showToast('Abstract updated');
           }}
           onClose={() => setModal(null)}
@@ -875,6 +1035,7 @@ export default function App() {
           mode={modal}
           draft={activeDraft}
           onUpdateDraft={updateActiveDraft}
+          onLogAction={(action, status) => logActivity(action, status)}
           onClose={() => setModal(null)}
         />
       )}

@@ -1,18 +1,22 @@
 import React, { useState } from 'react';
 import { Download, Loader2, ShieldCheck, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { AppSettings, ActiveModal, DraftDocument } from '../types/kmtc';
-import { computeDocStats, computeMissingChecklist } from '../lib/kmtcRules';
+import { computeComplianceChecks, computeDocStats, computeMissingChecklist } from '../lib/kmtcRules';
 import { generateKmtcDocx } from '../lib/docxExport';
 
 interface DownloadViewProps {
   draft: DraftDocument;
   settings: AppSettings;
+  onToggleTocNumbers: () => void;
+  onExported: (fileName: string) => void;
   onOpenModal: (m: ActiveModal) => void;
 }
 
 export const DownloadView: React.FC<DownloadViewProps> = ({
   draft,
   settings,
+  onToggleTocNumbers,
+  onExported,
   onOpenModal,
 }) => {
   const [exporting, setExporting] = useState(false);
@@ -21,6 +25,11 @@ export const DownloadView: React.FC<DownloadViewProps> = ({
 
   const stats = computeDocStats(draft);
   const checklist = computeMissingChecklist(draft);
+  const compliance = computeComplianceChecks(
+    draft,
+    settings.internalDraftTargetPct,
+    settings.internalHumanizationTargetPct
+  );
   const missingMeta = [
     ['Exact Title', draft.metadata.exactTitle],
     ['Student Name', draft.metadata.studentName],
@@ -45,6 +54,7 @@ export const DownloadView: React.FC<DownloadViewProps> = ({
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
+      onExported(fileName);
       setDoneMsg(`Exported ${fileName} — ready for WPS Office & Microsoft Word.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Export failed.');
@@ -63,7 +73,7 @@ export const DownloadView: React.FC<DownloadViewProps> = ({
           <div>
             <h2 className="text-lg font-bold text-[#1D1819]">Metadata Sync Guard</h2>
             <p className="mt-1 text-xs text-[#655B5D]">
-              Ensures Cover Page, Declaration, Acknowledgement, and Chapters match your locked metadata before creating the .docx file.
+              Verifies Cover Page, Declaration, Acknowledgement, and Chapters match your locked metadata before creating the .docx file.
             </p>
           </div>
         </div>
@@ -88,6 +98,26 @@ export const DownloadView: React.FC<DownloadViewProps> = ({
             <CheckCircle2 className="h-4 w-4" /> All core metadata fields are locked and synced across every section.
           </div>
         )}
+
+        <div className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-stone-200 bg-[#FAF8F6] px-3.5 py-2.5 text-xs">
+          <div>
+            <span className="font-semibold text-[#1D1819]">TOC Page Numbering</span>
+            <p className="text-[11px] text-[#655B5D]">
+              Fixed right-aligned table · light-blue numbers & figures
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onToggleTocNumbers}
+            className={`min-h-[36px] shrink-0 rounded-lg px-3 text-xs font-semibold transition-colors ${
+              settings.showTocPageNumbers
+                ? 'bg-[#2B6CB0] text-white'
+                : 'border border-stone-300 bg-white text-[#655B5D]'
+            }`}
+          >
+            {settings.showTocPageNumbers ? 'ON' : 'OFF'}
+          </button>
+        </div>
 
         <div className="mt-4 grid grid-cols-2 gap-3 rounded-xl bg-[#FAF8F6] p-3.5 text-xs sm:grid-cols-4">
           <div>
@@ -132,11 +162,40 @@ export const DownloadView: React.FC<DownloadViewProps> = ({
         )}
       </div>
 
+      {/* KMTC May 2024 Compliance & Plagiarism Ceiling Summary */}
+      <div className="rounded-2xl border border-stone-200 bg-white p-5">
+        <h3 className="text-sm font-bold text-[#1D1819]">KMTC May 2024 Compliance Check</h3>
+        <div className="mt-3 divide-y divide-stone-100">
+          {compliance.map((c) => (
+            <div key={c.id} className="flex items-start justify-between gap-3 py-2.5 text-xs">
+              <div className="min-w-0">
+                <div className="font-semibold text-[#1D1819]">{c.label}</div>
+                <div className="mt-0.5 text-[#655B5D]">{c.rule}</div>
+              </div>
+              <div className="shrink-0 text-right">
+                <span
+                  className={`font-semibold ${
+                    c.status === 'pass'
+                      ? 'text-emerald-700'
+                      : c.status === 'fail'
+                      ? 'text-red-700'
+                      : 'text-[#9B7B3C]'
+                  }`}
+                >
+                  {c.status === 'pass' ? '✓ Pass' : c.status === 'fail' ? '✕ Fix' : 'Check'}
+                </span>
+                <div className="mt-0.5 font-mono text-[11px] text-[#655B5D]">{c.actual}</div>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
       <div className="rounded-2xl border border-stone-200 bg-white p-5 text-xs leading-relaxed text-[#655B5D]">
         <h3 className="text-sm font-bold text-[#1D1819]">Export Specification (WPS Office & Microsoft Word)</h3>
         <p className="mt-2">
           A4 paper · Left 40 mm (1.5 in), Top/Right/Bottom 25 mm (1 in) · Times New Roman {settings.fontSize}pt black ·{' '}
-          {settings.bodyAlignment === 'left' ? 'Left aligned' : 'Justified'} double-spaced body · Single-spaced cover, abstract & hanging-indent APA references · Unnumbered cover · Bottom-centre Roman (i, ii, iii) prelims · Arabic (1, 2, 3) main body · Dot-leader Table of Contents · No KMTC logo.
+          {settings.bodyAlignment === 'left' ? 'Left aligned' : 'Justified'} double-spaced body · Single-spaced cover, abstract & hanging-indent APA references · Unnumbered cover · Bottom-centre Roman (i, ii, iii) prelims · Arabic (1, 2, 3) main body · Cross-device fixed TOC table (light-blue numbers) · Bounded map width (≤15.2 cm / 6.0 in) · No KMTC logo.
         </p>
         <p className="mt-2 text-[#1D1819]">
           Checklist status: <strong>{checklist.filter((c) => c.resolved).length}/{checklist.length}</strong> ready.

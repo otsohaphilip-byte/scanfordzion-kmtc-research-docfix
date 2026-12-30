@@ -14,7 +14,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { Plus, Trash2, Loader2, AlertTriangle } from 'lucide-react';
+import { Plus, Trash2, Loader2, AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { Chapter4Table, DraftDocument } from '../types/kmtc';
 import { uid } from '../lib/kmtcRules';
 import { ModalShell } from './ModalShell';
@@ -27,67 +27,101 @@ interface Chapter4ModalProps {
 
 const CHART_COLORS = ['#6D1B2A', '#C5A059', '#3D5A6C', '#8C4A56', '#6B7B5C', '#9A7B3C'];
 
-function buildIllustrativeTables(sampleN: number): Chapter4Table[] {
-  const n = Math.max(sampleN || 60, 12);
-  const a1 = Math.round(n * 0.35);
-  const a2 = Math.round(n * 0.40);
-  const a3 = Math.max(1, n - a1 - a2);
+function buildFiveIllustrativeTables(sampleN: number): Chapter4Table[] {
+  const n = Math.max(sampleN || 60, 10);
+  const split = (weights: number[]) => {
+    const raw = weights.map((w) => Math.floor(w * n));
+    let rem = n - raw.reduce((a, b) => a + b, 0);
+    for (let i = 0; i < rem; i++) raw[i % raw.length] += 1;
+    return raw;
+  };
 
-  const b1 = Math.round(n * 0.62);
-  const b2 = Math.max(1, n - b1);
-
-  const c1 = Math.round(n * 0.28);
-  const c2 = Math.round(n * 0.42);
-  const c3 = Math.round(n * 0.18);
-  const c4 = Math.max(1, n - c1 - c2 - c3);
+  const s1 = split([0.32, 0.42, 0.26]);
+  const s2 = split([0.58, 0.42]);
+  const s3 = split([0.18, 0.34, 0.30, 0.18]);
+  const s4 = split([0.24, 0.46, 0.20, 0.10]);
+  const s5 = split([0.65, 0.22, 0.13]);
 
   return [
     {
       id: uid('tbl'),
       number: '4.1',
-      title: 'Distribution of respondents by age bracket (Illustrative Draft)',
+      title: 'Distribution of respondents by age bracket',
       figureNumber: '4.1',
       figureCaption: 'Age distribution of study participants (Illustrative Draft — replace with field data)',
       chartType: 'bar',
       variableLabel: 'Age group',
       rows: [
-        { id: uid('r'), category: '18–29 years', frequency: a1 },
-        { id: uid('r'), category: '30–44 years', frequency: a2 },
-        { id: uid('r'), category: '45 years & above', frequency: a3 },
+        { id: uid('r'), category: '18–29 years', frequency: s1[0] },
+        { id: uid('r'), category: '30–44 years', frequency: s1[1] },
+        { id: uid('r'), category: '45 years & above', frequency: s1[2] },
       ],
-      narrative: `Illustrative draft summary showing n = ${n} simulated responses across age brackets. Replace these counts with actual coded field data before submission.`,
+      narrative: `Illustrative draft table matching locked sample n = ${n}. Replace with actual coded field data before submission.`,
       isIllustrative: true,
     },
     {
       id: uid('tbl'),
       number: '4.2',
-      title: 'Primary outcome indicator response summary (Illustrative Draft)',
+      title: 'Distribution of respondents by sex',
       figureNumber: '4.2',
-      figureCaption: 'Proportion of respondents meeting the benchmark indicator (Illustrative Draft)',
+      figureCaption: 'Proportion of participants by sex (Illustrative Draft — replace with field data)',
       chartType: 'pie',
-      variableLabel: 'Response category',
+      variableLabel: 'Sex',
       rows: [
-        { id: uid('r'), category: 'Yes / Adequate', frequency: b1 },
-        { id: uid('r'), category: 'No / Inadequate', frequency: b2 },
+        { id: uid('r'), category: 'Female', frequency: s2[0] },
+        { id: uid('r'), category: 'Male', frequency: s2[1] },
       ],
-      narrative: `Illustrative draft data: ${((b1 / n) * 100).toFixed(1)}% reported adequate outcomes compared to ${((b2 / n) * 100).toFixed(1)}%. Replace with actual field findings.`,
+      narrative: `Illustrative draft breakdown reconciling to n = ${n} (100.0%). Replace with actual field counts.`,
       isIllustrative: true,
     },
     {
       id: uid('tbl'),
       number: '4.3',
-      title: 'Reported level of satisfaction across respondents (Illustrative Draft)',
+      title: 'Respondent rating for Objective 1 indicator',
       figureNumber: '4.3',
-      figureCaption: 'Satisfaction trend across response categories (Illustrative Draft)',
+      figureCaption: 'Trend across Objective 1 response categories (Illustrative Draft)',
       chartType: 'line',
       variableLabel: 'Rating level',
       rows: [
-        { id: uid('r'), category: 'Low', frequency: c4 },
-        { id: uid('r'), category: 'Moderate', frequency: c1 },
-        { id: uid('r'), category: 'High', frequency: c2 },
-        { id: uid('r'), category: 'Very High', frequency: c3 },
+        { id: uid('r'), category: 'Low', frequency: s3[0] },
+        { id: uid('r'), category: 'Moderate', frequency: s3[1] },
+        { id: uid('r'), category: 'High', frequency: s3[2] },
+        { id: uid('r'), category: 'Very High', frequency: s3[3] },
       ],
-      narrative: `Illustrative draft distribution summing to 100.0% (n = ${n}). Replace with real survey responses prior to departmental defence.`,
+      narrative: `Illustrative draft distribution aligned to locked n = ${n}. Must align with Abstract, Conclusions, and Recommendations after real data entry.`,
+      isIllustrative: true,
+    },
+    {
+      id: uid('tbl'),
+      number: '4.4',
+      title: 'Frequency of key barrier / factor reported (Objective 2)',
+      figureNumber: '4.4',
+      figureCaption: 'Key factors identified by respondents (Illustrative Draft)',
+      chartType: 'bar',
+      variableLabel: 'Reported factor',
+      rows: [
+        { id: uid('r'), category: 'Resource gap', frequency: s4[0] },
+        { id: uid('r'), category: 'Knowledge / awareness', frequency: s4[1] },
+        { id: uid('r'), category: 'Access / distance', frequency: s4[2] },
+        { id: uid('r'), category: 'Other factors', frequency: s4[3] },
+      ],
+      narrative: `Illustrative draft findings summing to n = ${n} (100.0%). Replace with actual survey tallies.`,
+      isIllustrative: true,
+    },
+    {
+      id: uid('tbl'),
+      number: '4.5',
+      title: 'Overall outcome status / recommendation level (Objective 3)',
+      figureNumber: '4.5',
+      figureCaption: 'Overall outcome distribution across respondents (Illustrative Draft)',
+      chartType: 'pie',
+      variableLabel: 'Outcome level',
+      rows: [
+        { id: uid('r'), category: 'Met benchmark', frequency: s5[0] },
+        { id: uid('r'), category: 'Partially met', frequency: s5[1] },
+        { id: uid('r'), category: 'Below benchmark', frequency: s5[2] },
+      ],
+      narrative: `Illustrative draft summary reconciling to n = ${n} (100.0%). Replace with verified field data before departmental defence.`,
       isIllustrative: true,
     },
   ];
@@ -102,6 +136,8 @@ export const Chapter4Modal: React.FC<Chapter4ModalProps> = ({
   const [illustrativeMode, setIllustrativeMode] = useState(draft.isIllustrativeDataMode);
   const [loadingId, setLoadingId] = useState<string | null>(null);
   const [error, setError] = useState('');
+
+  const lockedN = Number(draft.metadata.calculatedSampleN) || 60;
 
   const addTable = () => {
     const idx = tables.length + 1;
@@ -128,9 +164,8 @@ export const Chapter4Modal: React.FC<Chapter4ModalProps> = ({
   const toggleIllustrative = () => {
     const next = !illustrativeMode;
     setIllustrativeMode(next);
-    if (next && tables.length === 0) {
-      const n = Number(draft.metadata.calculatedSampleN) || 60;
-      setTables(buildIllustrativeTables(n));
+    if (next && tables.length < 5) {
+      setTables(buildFiveIllustrativeTables(lockedN));
     }
   };
 
@@ -153,7 +188,7 @@ export const Chapter4Modal: React.FC<Chapter4ModalProps> = ({
           task: 'chapter4-narrative',
           metadata: draft.metadata,
           context: `Table ${tbl.number}: ${tbl.title}\nTotal N=${total}\n${tableText}`,
-          extraInput: 'Write a concise 2–4 sentence past-tense academic interpretation of this table citing the exact frequencies and percentages.',
+          extraInput: 'Write a concise 2–4 sentence past-tense academic interpretation citing exact frequencies and percentages.',
         }),
       });
       const data = await res.json();
@@ -166,14 +201,16 @@ export const Chapter4Modal: React.FC<Chapter4ModalProps> = ({
     }
   };
 
+  const meetsMinFive = tables.length >= 5;
+
   return (
     <ModalShell
       title="Chapter 4 Maker"
-      subtitle="Dynamic tables, bar/pie/line charts reconciling to 100.0%"
+      subtitle={`Minimum 5 varied tables & graphs · Locked sample: n = ${draft.metadata.calculatedSampleN || 'unset'}`}
       onClose={onClose}
       wide
       footer={
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <button
             type="button"
             onClick={addTable}
@@ -204,15 +241,29 @@ export const Chapter4Modal: React.FC<Chapter4ModalProps> = ({
       }
     >
       <div className="space-y-4">
+        <div
+          className={`flex items-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-medium ${
+            meetsMinFive
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+              : 'border-[#C5A059]/50 bg-[#FBF6EB] text-[#543E14]'
+          }`}
+        >
+          {meetsMinFive ? (
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
+          ) : (
+            <AlertTriangle className="h-4 w-4 shrink-0 text-[#9B7B3C]" />
+          )}
+          <span>
+            {tables.length} / 5 minimum Chapter 4 tables & graphs. Reconcile totals to 100.0% and align findings with Abstract, Conclusions & Recommendations.
+          </span>
+        </div>
+
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#C5A059]/40 bg-[#FBF6EB] p-3.5">
-          <div className="flex items-start gap-2.5 text-xs text-[#543E14]">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#9B7B3C]" />
-            <div>
-              <strong>Simulated / Illustrative Draft Mode</strong>
-              <p className="mt-0.5">
-                Optional placeholder tables labeled clearly as illustrative draft data to replace with actual field data before submission.
-              </p>
-            </div>
+          <div className="text-xs text-[#543E14]">
+            <strong>Illustrative Draft Mode (Watermarked)</strong>
+            <p className="mt-0.5">
+              Generates 5 varied dynamic tables & charts locked to <span className="font-mono">n = {lockedN}</span> — clearly watermarked to replace with actual field data before submission.
+            </p>
           </div>
           <button
             type="button"
@@ -223,7 +274,7 @@ export const Chapter4Modal: React.FC<Chapter4ModalProps> = ({
                 : 'border border-[#9B7B3C] bg-white text-[#543E14]'
             }`}
           >
-            {illustrativeMode ? 'Illustrative Mode: ON' : 'Load Illustrative Draft'}
+            {illustrativeMode ? 'Illustrative Mode: ON' : 'Generate 5 Illustrative Tables'}
           </button>
         </div>
 
@@ -237,7 +288,7 @@ export const Chapter4Modal: React.FC<Chapter4ModalProps> = ({
           <div className="rounded-2xl border border-dashed border-stone-300 p-8 text-center">
             <p className="text-sm font-medium text-[#1D1819]">No Chapter 4 data tables yet</p>
             <p className="mt-1 text-xs text-[#655B5D]">
-              Add your real coded survey frequencies below, or optionally load clearly-labeled illustrative draft data.
+              Add at least 5 real data tables below, or generate 5 watermarked illustrative tables matched to locked n = {lockedN}.
             </p>
             <button
               type="button"
@@ -263,7 +314,7 @@ export const Chapter4Modal: React.FC<Chapter4ModalProps> = ({
               >
                 <div className="flex items-start justify-between gap-2">
                   <span className="text-xs font-semibold text-[#6D1B2A]">
-                    Table {tbl.number} {tbl.isIllustrative ? '· Illustrative draft' : ''}
+                    Table {tbl.number} {tbl.isIllustrative ? '· Illustrative draft watermark' : ''}
                   </span>
                   <button
                     type="button"
@@ -287,7 +338,7 @@ export const Chapter4Modal: React.FC<Chapter4ModalProps> = ({
                     type="text"
                     value={tbl.variableLabel}
                     onChange={(e) => updateTable(tbl.id, { variableLabel: e.target.value })}
-                    placeholder="Column label (e.g., Age group)"
+                    placeholder="Column label"
                     className="min-h-[42px] rounded-xl border border-stone-300 px-3 text-xs"
                   />
                   <select
@@ -304,7 +355,6 @@ export const Chapter4Modal: React.FC<Chapter4ModalProps> = ({
                   </select>
                 </div>
 
-                {/* Live Rows */}
                 <div className="overflow-x-auto rounded-xl border border-stone-200">
                   <table className="w-full text-left text-xs">
                     <thead className="bg-[#FAF8F6] text-[#655B5D]">
@@ -396,7 +446,6 @@ export const Chapter4Modal: React.FC<Chapter4ModalProps> = ({
                   + Add row
                 </button>
 
-                {/* Dynamic Chart Preview */}
                 {tbl.chartType !== 'none' && total > 0 && (
                   <div className="rounded-xl border border-stone-200 bg-[#FAF8F6] p-3">
                     <div className="h-52 w-full">
@@ -477,7 +526,7 @@ export const Chapter4Modal: React.FC<Chapter4ModalProps> = ({
                     rows={2}
                     value={tbl.narrative}
                     onChange={(e) => updateTable(tbl.id, { narrative: e.target.value })}
-                    placeholder="Concise interpretation of findings reconciling with percentages above…"
+                    placeholder="Concise interpretation reconciling with percentages above…"
                     className="w-full rounded-xl border border-stone-300 px-3 py-2 text-xs"
                   />
                 </div>
