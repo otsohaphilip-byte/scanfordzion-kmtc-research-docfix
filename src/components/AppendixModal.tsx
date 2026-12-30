@@ -6,6 +6,7 @@ import { ModalShell } from './ModalShell';
 
 interface AppendixModalProps {
   draft: DraftDocument;
+  initialTab?: string;
   onSave: (appendices: AppendicesState) => void;
   onClose: () => void;
 }
@@ -14,11 +15,14 @@ type AppendixTab = 'gantt' | 'budget' | 'consent' | 'images';
 
 export const AppendixModal: React.FC<AppendixModalProps> = ({
   draft,
+  initialTab,
   onSave,
   onClose,
 }) => {
+  const validTab = (t?: string): AppendixTab =>
+    t === 'budget' || t === 'consent' || t === 'images' ? t : 'gantt';
   const [app, setApp] = useState<AppendicesState>({ ...draft.appendices });
-  const [tab, setTab] = useState<AppendixTab>('gantt');
+  const [tab, setTab] = useState<AppendixTab>(() => validTab(initialTab));
 
   const budgetTotal = app.budgetRows.reduce(
     (sum, r) => sum + (Number(r.unitCost) || 0) * (Number(r.quantity) || 0),
@@ -229,6 +233,18 @@ export const AppendixModal: React.FC<AppendixModalProps> = ({
             >
               <Plus className="h-3.5 w-3.5" /> Add activity row
             </button>
+            <label className="block pt-2">
+              <span className="mb-1 block text-xs font-semibold text-[#1D1819]">
+                Gantt Chart / Work Plan Notes
+              </span>
+              <textarea
+                rows={2}
+                value={app.workPlanNotes ?? ''}
+                onChange={(e) => setApp((p) => ({ ...p, workPlanNotes: e.target.value }))}
+                placeholder="Optional timeline notes (e.g., data collection period, ethics review milestones, departmental defence month)…"
+                className="w-full rounded-xl border border-stone-300 bg-white p-2.5 text-xs leading-relaxed"
+              />
+            </label>
           </div>
         )}
 

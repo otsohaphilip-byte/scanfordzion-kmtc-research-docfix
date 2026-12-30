@@ -1,7 +1,8 @@
-import express, { Request, Response } from 'express';
+import express, { NextFunction, Request, Response } from 'express';
 import dotenv from 'dotenv';
 import path from 'path';
 import fs from 'fs';
+import crypto from 'crypto';
 import { GoogleGenAI } from '@google/genai';
 
 dotenv.config();
@@ -12,6 +13,560 @@ const isProd = process.env.NODE_ENV === 'production';
 
 app.use(express.json({ limit: '25mb' }));
 
+// ============================================================
+// OWNER-ONLY ACCESS CONTROL (Philip Otsoa)
+// Exact email allowlist + 4-digit scrypt-hashed PIN + device cap
+// Limits: max 3 registered devices total (<= 2 phones, <= 1 laptop)
+// ============================================================
+const OWNER_NAME = 'Philip Otsoa';
+const ALLOWED_EMAILS = new Set([
+  'otsohaphilip@gmail.com',
+  'scanfordzion@gmail.com',
+]);
+const MAX_TOTAL_DEVICES = 3;
+const MAX_PHONES = 2;
+const MAX_LAPTOPS = 1;
+const SESSION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+const MANAGE_TOKEN_TTL_MS = 5 * 60 * 1000; // 5 minutes for device revoke after 409
+const MAX_FAILED_ATTEMPTS = 5;
+const LOCKOUT_MS = 60 * 1000; // 60 seconds cooldown on brute force
+
+type DeviceKind = 'phone' | 'laptop';
+
+interface RegisteredDevice {
+  deviceId: string;
+  kind: DeviceKind;
+  label: string;
+  email: string;
+  createdAt: string;
+  lastSeenAt: string;
+}
+
+interface StoredPinHash {
+  salt: string;
+  hash: string;
+  updatedAt: string;
+}
+
+interface AuthStore {
+  pin: StoredPinHash | null;
+  devices: RegisteredDevice[];
+}
+
+interface ActiveSession {
+  tokenHash: string;
+  email: string;
+  deviceId: string;
+  scope: 'full' | 'device-manage';
+  expiresAt: number;
+}
+
+const DATA_DIR = path.resolve(process.cwd(), 'data');
+const AUTH_FILE = path.resolve(DATA_DIR, 'owner-auth.json');
+
+// Verify resolved path stays strictly inside DATA_DIR
+function ensureAuthFilePath(): string {
+  if (!AUTH_FILE.startsWith(DATA_DIR + path.sep)) {
+    throw new Error('Invalid auth storage path.');
+  }
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  }
+  return AUTH_FILE;
+}
+
+function loadAuthStore(): AuthStore {
+  try {
+    const filePath = ensureAuthFilePath();
+    if (!fs.existsSync(filePath)) {
+      return { pin: null, devices: [] };
+    }
+    const raw = fs.readFileSync(filePath, 'utf-8').trim();
+    if (!raw) return { pin: null, devices: [] };
+    const parsed = JSON.parse(raw) as Partial<AuthStore>;
+    const devices = Array.isArray(parsed.devices)
+      ? parsed.devices.filter(
+          (d): d is RegisteredDevice =>
+            Boolean(d) &&
+            typeof d.deviceId === 'string' &&
+            (d.kind === 'phone' || d.kind === 'laptop') &&
+            typeof d.label === 'string'
+        )
+      : [];
+    const pin =
+      parsed.pin &&
+      typeof parsed.pin.salt === 'string' &&
+      typeof parsed.pin.hash === 'string'
+        ? parsed.pin
+        : null;
+    return { pin, devices };
+  } catch {
+    return { pin: null, devices: [] };
+  }
+}
+
+function saveAuthStore(store: AuthStore): void {
+  const filePath = ensureAuthFilePath();
+  const tmpPath = path.resolve(DATA_DIR, `owner-auth.${crypto.randomBytes(6).toString('hex')}.tmp`);
+  if (!tmpPath.startsWith(DATA_DIR + path.sep)) {
+    throw new Error('Invalid temp path.');
+  }
+  fs.writeFileSync(tmpPath, JSON.stringify(store, null, 2), { mode: 0o600 });
+  fs.renameSync(tmpPath, filePath);
+}
+
+function normalizeEmail(raw: unknown): string {
+  return String(raw ?? '').trim().toLowerCase();
+}
+
+function isValidPinFormat(raw: unknown): raw is string {
+  return typeof raw === 'string' && /^\d{4}$/.test(raw);
+}
+
+function isValidDeviceId(raw: unknown): raw is string {
+  return typeof raw === 'string' && /^[a-zA-Z0-9_-]{8,80}$/.test(raw);
+}
+
+function isValidDeviceKind(raw: unknown): raw is DeviceKind {
+  return raw === 'phone' || raw === 'laptop';
+}
+
+function sanitizeLabel(raw: unknown, kind: DeviceKind): string {
+  const cleaned = String(raw ?? '')
+    .replace(/[\r\n\t<>]/g, ' ')
+    .trim()
+    .slice(0, 60);
+  return cleaned || (kind === 'phone' ? 'Owner Phone' : 'Owner Laptop');
+}
+
+function hashPin(pin: string): StoredPinHash {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(pin, salt, 64).toString('hex');
+  return { salt, hash: derived, updatedAt: new Date().toISOString() };
+}
+
+function verifyPinHash(pin: string, stored: StoredPinHash): boolean {
+  try {
+    const derived = crypto.scryptSync(pin, stored.salt, 64);
+    const expected = Buffer.from(stored.hash, 'hex');
+    if (derived.length !== expected.length) return false;
+    return crypto.timingSafeEqual(derived, expected);
+  } catch {
+    return false;
+  }
+}
+
+function getEnvOwnerPin(): string | null {
+  const val = process.env.OWNER_PIN?.trim() ?? '';
+  return isValidPinFormat(val) ? val : null;
+}
+
+function isPinConfigured(store: AuthStore): boolean {
+  return Boolean(getEnvOwnerPin() || store.pin);
+}
+
+function verifyOwnerPin(pin: string, store: AuthStore): boolean {
+  const envPin = getEnvOwnerPin();
+  if (envPin) {
+    // Compare in constant time using sha256 digests so buffer lengths always match
+    const a = crypto.createHash('sha256').update(pin).digest();
+    const b = crypto.createHash('sha256').update(envPin).digest();
+    return crypto.timingSafeEqual(a, b);
+  }
+  if (!store.pin) return false;
+  return verifyPinHash(pin, store.pin);
+}
+
+// In-memory session map keyed by SHA-256 hash of bearer token
+const sessions = new Map<string, ActiveSession>();
+
+// Brute-force attempt tracker (per IP + global guard for 4-digit PIN)
+const failedAttempts = new Map<string, { count: number; lockedUntil: number }>();
+
+function getClientKey(req: Request): string {
+  const ip = (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() || req.socket.remoteAddress || 'local';
+  return ip.slice(0, 64);
+}
+
+function checkLockout(key: string): number {
+  const now = Date.now();
+  const entry = failedAttempts.get(key);
+  if (!entry) return 0;
+  if (entry.lockedUntil > now) return Math.ceil((entry.lockedUntil - now) / 1000);
+  if (entry.lockedUntil && entry.lockedUntil <= now) {
+    failedAttempts.delete(key);
+  }
+  return 0;
+}
+
+function recordFailure(key: string): number {
+  const now = Date.now();
+  const prev = failedAttempts.get(key) || { count: 0, lockedUntil: 0 };
+  const count = prev.count + 1;
+  if (count >= MAX_FAILED_ATTEMPTS) {
+    failedAttempts.set(key, { count: 0, lockedUntil: now + LOCKOUT_MS });
+    return Math.ceil(LOCKOUT_MS / 1000);
+  }
+  failedAttempts.set(key, { count, lockedUntil: 0 });
+  return 0;
+}
+
+function clearFailures(key: string): void {
+  failedAttempts.delete(key);
+}
+
+function hashToken(token: string): string {
+  return crypto.createHash('sha256').update(token).digest('hex');
+}
+
+function createSession(email: string, deviceId: string, scope: 'full' | 'device-manage'): string {
+  const now = Date.now();
+  // Prune expired sessions opportunistically
+  for (const [k, s] of sessions.entries()) {
+    if (s.expiresAt <= now) sessions.delete(k);
+  }
+  const token = crypto.randomBytes(32).toString('base64url');
+  const tokenHash = hashToken(token);
+  sessions.set(tokenHash, {
+    tokenHash,
+    email,
+    deviceId,
+    scope,
+    expiresAt: now + (scope === 'full' ? SESSION_TTL_MS : MANAGE_TOKEN_TTL_MS),
+  });
+  return token;
+}
+
+function extractBearer(req: Request): string | null {
+  const header = req.headers.authorization;
+  if (!header || typeof header !== 'string') return null;
+  if (!header.startsWith('Bearer ')) return null;
+  const tok = header.slice(7).trim();
+  return tok.length >= 16 ? tok : null;
+}
+
+function getSessionFromReq(req: Request, allowManageScope = false): ActiveSession | null {
+  const token = extractBearer(req);
+  if (!token) return null;
+  const sess = sessions.get(hashToken(token));
+  if (!sess) return null;
+  if (sess.expiresAt <= Date.now()) {
+    sessions.delete(sess.tokenHash);
+    return null;
+  }
+  if (!allowManageScope && sess.scope !== 'full') return null;
+  if (sess.scope === 'full') {
+    const store = loadAuthStore();
+    if (!store.devices.some((d) => d.deviceId === sess.deviceId)) {
+      sessions.delete(sess.tokenHash);
+      return null;
+    }
+  }
+  return sess;
+}
+
+function invalidateDeviceSessions(deviceId: string): void {
+  for (const [k, s] of sessions.entries()) {
+    if (s.deviceId === deviceId) sessions.delete(k);
+  }
+}
+
+function getDeviceLimitsSummary(devices: RegisteredDevice[]) {
+  const phones = devices.filter((d) => d.kind === 'phone').length;
+  const laptops = devices.filter((d) => d.kind === 'laptop').length;
+  return {
+    total: devices.length,
+    maxTotal: MAX_TOTAL_DEVICES,
+    phones,
+    maxPhones: MAX_PHONES,
+    laptops,
+    maxLaptops: MAX_LAPTOPS,
+  };
+}
+
+function requireOwnerSession(req: Request, res: Response, next: NextFunction) {
+  const sess = getSessionFromReq(req, false);
+  if (!sess) {
+    return res.status(401).json({
+      error: 'Owner sign-in required. Please sign in with an authorized email and your 4-digit PIN.',
+    });
+  }
+  (req as Request & { ownerSession?: ActiveSession }).ownerSession = sess;
+  return next();
+}
+
+// ---------- AUTH ROUTES ----------
+app.get('/api/auth/status', (req: Request, res: Response) => {
+  const store = loadAuthStore();
+  const sess = getSessionFromReq(req, false);
+  const envOverride = Boolean(getEnvOwnerPin());
+  return res.json({
+    ownerName: OWNER_NAME,
+    pinConfigured: isPinConfigured(store),
+    envPinActive: envOverride,
+    authenticated: Boolean(sess),
+    email: sess?.email ?? null,
+    deviceId: sess?.deviceId ?? null,
+    limits: getDeviceLimitsSummary(store.devices),
+  });
+});
+
+app.post('/api/auth/setup-pin', (req: Request, res: Response) => {
+  const store = loadAuthStore();
+  if (getEnvOwnerPin()) {
+    return res.status(403).json({
+      error: 'Owner PIN is managed by server configuration (OWNER_PIN). Please sign in directly.',
+    });
+  }
+  if (store.pin) {
+    return res.status(409).json({
+      error: 'Owner PIN has already been set. Please sign in with your 4-digit PIN.',
+    });
+  }
+
+  const email = normalizeEmail(req.body?.email);
+  if (!ALLOWED_EMAILS.has(email)) {
+    return res.status(403).json({
+      error: 'Unauthorized email address. Only Philip Otsoa’s authorized owner accounts may set up KMTC DocFix.',
+    });
+  }
+
+  const pin = String(req.body?.pin ?? '').trim();
+  const confirmPin = String(req.body?.confirmPin ?? '').trim();
+  if (!isValidPinFormat(pin)) {
+    return res.status(400).json({ error: 'PIN must be exactly 4 numeric digits (0–9).' });
+  }
+  if (pin !== confirmPin) {
+    return res.status(400).json({ error: 'The two 4-digit PIN entries do not match.' });
+  }
+
+  const deviceId = isValidDeviceId(req.body?.deviceId)
+    ? req.body.deviceId
+    : `dev_${crypto.randomUUID()}`;
+  const kind: DeviceKind = isValidDeviceKind(req.body?.deviceKind) ? req.body.deviceKind : 'laptop';
+  const label = sanitizeLabel(req.body?.deviceLabel, kind);
+
+  const nowIso = new Date().toISOString();
+  store.pin = hashPin(pin);
+  store.devices = [
+    {
+      deviceId,
+      kind,
+      label,
+      email,
+      createdAt: nowIso,
+      lastSeenAt: nowIso,
+    },
+  ];
+  saveAuthStore(store);
+
+  const token = createSession(email, deviceId, 'full');
+  return res.json({
+    token,
+    ownerName: OWNER_NAME,
+    email,
+    deviceId,
+    devices: store.devices,
+    limits: getDeviceLimitsSummary(store.devices),
+  });
+});
+
+app.post('/api/auth/login', (req: Request, res: Response) => {
+  const clientKey = getClientKey(req);
+  const waitSec = checkLockout(clientKey);
+  const globalWaitSec = checkLockout('__global__');
+  if (waitSec > 0 || globalWaitSec > 0) {
+    return res.status(429).json({
+      error: `Too many incorrect PIN attempts. Please wait ${Math.max(waitSec, globalWaitSec)} seconds and try again.`,
+    });
+  }
+
+  const store = loadAuthStore();
+  if (!isPinConfigured(store)) {
+    return res.status(409).json({
+      code: 'PIN_SETUP_REQUIRED',
+      error: 'First-time setup required. Create your 4-digit owner PIN to lock KMTC DocFix.',
+    });
+  }
+
+  const email = normalizeEmail(req.body?.email);
+  if (!ALLOWED_EMAILS.has(email)) {
+    return res.status(403).json({
+      code: 'UNAUTHORIZED_EMAIL',
+      error: 'Unauthorized email address. Access to KMTC DocFix is strictly restricted to Philip Otsoa’s approved owner emails.',
+    });
+  }
+
+  const pin = String(req.body?.pin ?? '').trim();
+  if (!isValidPinFormat(pin)) {
+    return res.status(400).json({ error: 'Enter your 4-digit numeric PIN.' });
+  }
+
+  if (!verifyOwnerPin(pin, store)) {
+    const lockIp = recordFailure(clientKey);
+    const lockGlobal = recordFailure('__global__');
+    if (lockIp > 0 || lockGlobal > 0) {
+      return res.status(429).json({
+        error: `Incorrect PIN. Access locked for ${Math.max(lockIp, lockGlobal)} seconds to protect your account.`,
+      });
+    }
+    return res.status(401).json({
+      error: 'Incorrect 4-digit PIN. Please try again.',
+    });
+  }
+
+  clearFailures(clientKey);
+  clearFailures('__global__');
+
+  const deviceId = isValidDeviceId(req.body?.deviceId)
+    ? req.body.deviceId
+    : `dev_${crypto.randomUUID()}`;
+  const kind: DeviceKind = isValidDeviceKind(req.body?.deviceKind) ? req.body.deviceKind : 'laptop';
+  const label = sanitizeLabel(req.body?.deviceLabel, kind);
+  const nowIso = new Date().toISOString();
+
+  const existingIdx = store.devices.findIndex((d) => d.deviceId === deviceId);
+  if (existingIdx >= 0) {
+    // Allow reusing this registered device slot
+    store.devices[existingIdx] = {
+      ...store.devices[existingIdx],
+      label: req.body?.deviceLabel ? label : store.devices[existingIdx].label,
+      email,
+      lastSeenAt: nowIso,
+    };
+    saveAuthStore(store);
+    const token = createSession(email, deviceId, 'full');
+    return res.json({
+      token,
+      ownerName: OWNER_NAME,
+      email,
+      deviceId,
+      devices: store.devices,
+      limits: getDeviceLimitsSummary(store.devices),
+    });
+  }
+
+  // Enforce strict device cap: max 3 total, max 2 phones, max 1 laptop
+  const limits = getDeviceLimitsSummary(store.devices);
+  const totalFull = limits.total >= MAX_TOTAL_DEVICES;
+  const phoneFull = kind === 'phone' && limits.phones >= MAX_PHONES;
+  const laptopFull = kind === 'laptop' && limits.laptops >= MAX_LAPTOPS;
+
+  if (totalFull || phoneFull || laptopFull) {
+    const manageToken = createSession(email, deviceId, 'device-manage');
+    const reason = laptopFull
+      ? 'Laptop slot full (max 1 laptop allowed). Remove the existing laptop before signing in on this one.'
+      : phoneFull
+      ? 'Phone slots full (max 2 phones allowed). Remove an existing phone slot before adding this phone.'
+      : 'Maximum of 3 registered devices reached (up to 2 phones and 1 laptop). Revoke an existing device slot to continue.';
+    return res.status(409).json({
+      code: 'DEVICE_LIMIT_REACHED',
+      error: reason,
+      manageToken,
+      devices: store.devices,
+      limits,
+      attemptedDevice: { deviceId, kind, label },
+    });
+  }
+
+  store.devices.push({
+    deviceId,
+    kind,
+    label,
+    email,
+    createdAt: nowIso,
+    lastSeenAt: nowIso,
+  });
+  saveAuthStore(store);
+
+  const token = createSession(email, deviceId, 'full');
+  return res.json({
+    token,
+    ownerName: OWNER_NAME,
+    email,
+    deviceId,
+    devices: store.devices,
+    limits: getDeviceLimitsSummary(store.devices),
+  });
+});
+
+app.get('/api/auth/devices', (req: Request, res: Response) => {
+  const sess = getSessionFromReq(req, true);
+  if (!sess) {
+    return res.status(401).json({ error: 'Authentication required to view registered devices.' });
+  }
+  const store = loadAuthStore();
+  return res.json({
+    devices: store.devices,
+    currentDeviceId: sess.deviceId,
+    limits: getDeviceLimitsSummary(store.devices),
+  });
+});
+
+app.post('/api/auth/devices/revoke', (req: Request, res: Response) => {
+  const sess = getSessionFromReq(req, true);
+  if (!sess) {
+    return res.status(401).json({ error: 'Authentication required to revoke a device.' });
+  }
+  const targetId = String(req.body?.deviceId ?? '').trim();
+  if (!targetId) {
+    return res.status(400).json({ error: 'Device ID is required.' });
+  }
+
+  const store = loadAuthStore();
+  const nextDevices = store.devices.filter((d) => d.deviceId !== targetId);
+  if (nextDevices.length === store.devices.length) {
+    return res.status(404).json({ error: 'Device slot was not found or already removed.' });
+  }
+
+  store.devices = nextDevices;
+  saveAuthStore(store);
+  invalidateDeviceSessions(targetId);
+
+  return res.json({
+    revoked: targetId,
+    devices: store.devices,
+    limits: getDeviceLimitsSummary(store.devices),
+  });
+});
+
+app.post('/api/auth/change-pin', requireOwnerSession, (req: Request, res: Response) => {
+  if (getEnvOwnerPin()) {
+    return res.status(403).json({
+      error: 'OWNER_PIN is set in server environment variables. Update it in Settings > Secrets.',
+    });
+  }
+  const store = loadAuthStore();
+  const currentPin = String(req.body?.currentPin ?? '').trim();
+  const newPin = String(req.body?.newPin ?? '').trim();
+  const confirmPin = String(req.body?.confirmPin ?? '').trim();
+
+  if (!isValidPinFormat(currentPin) || !verifyOwnerPin(currentPin, store)) {
+    return res.status(401).json({ error: 'Current 4-digit PIN is incorrect.' });
+  }
+  if (!isValidPinFormat(newPin)) {
+    return res.status(400).json({ error: 'New PIN must be exactly 4 numeric digits.' });
+  }
+  if (newPin !== confirmPin) {
+    return res.status(400).json({ error: 'New PIN entries do not match.' });
+  }
+
+  store.pin = hashPin(newPin);
+  saveAuthStore(store);
+  return res.json({ ok: true, message: 'Owner 4-digit PIN updated securely.' });
+});
+
+app.post('/api/auth/logout', (req: Request, res: Response) => {
+  const token = extractBearer(req);
+  if (token) {
+    sessions.delete(hashToken(token));
+  }
+  return res.json({ ok: true });
+});
+
+// ============================================================
+// GEMINI AI ROUTES (Protected by owner session)
+// ============================================================
 const ALLOWED_MEDIA_MIME = new Set([
   'application/pdf',
   'image/png',
@@ -19,6 +574,25 @@ const ALLOWED_MEDIA_MIME = new Set([
   'image/jpg',
   'image/webp',
 ]);
+
+function safeParseModelJson<T = Record<string, unknown>>(raw: string | undefined, fallback: T): T {
+  const trimmed = (raw ?? '').trim();
+  if (!trimmed) return fallback;
+  try {
+    return JSON.parse(trimmed) as T;
+  } catch {
+    // Strip markdown code fences if present
+    const stripped = trimmed
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/\s*```$/, '')
+      .trim();
+    try {
+      return JSON.parse(stripped) as T;
+    } catch {
+      return fallback;
+    }
+  }
+}
 
 function getGeminiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -37,7 +611,7 @@ function handleGeminiError(err: unknown, res: Response) {
 
   if (message === 'MISSING_API_KEY') {
     return res.status(503).json({
-      error: 'API key is not configured. Please check your Settings > Secrets panel.',
+      error: 'API key is not configured. Local parsing, editing, and Word export remain available.',
     });
   }
   if (message.includes('API_KEY_INVALID') || message.includes('PERMISSION_DENIED') || message.includes('403')) {
@@ -99,7 +673,7 @@ function formatMetadataContext(metadata: Record<string, unknown> | undefined): s
     .join('\n');
 }
 
-app.post('/api/chat', async (req: Request, res: Response) => {
+app.post('/api/chat', requireOwnerSession, async (req: Request, res: Response) => {
   try {
     const { messages, metadata, documentSummary } = req.body ?? {};
     if (!Array.isArray(messages) || messages.length === 0) {
@@ -142,7 +716,7 @@ app.post('/api/chat', async (req: Request, res: Response) => {
   }
 });
 
-app.post('/api/extract-document', async (req: Request, res: Response) => {
+app.post('/api/extract-document', requireOwnerSession, async (req: Request, res: Response) => {
   try {
     const { text, fileBase64, mimeType, fileName } = req.body ?? {};
     if (!text && !fileBase64) {
@@ -262,17 +836,17 @@ ${text ? `DOCUMENT TEXT:\n${String(text).slice(0, 65000)}` : 'Read the attached 
       },
     });
 
-    const raw = interaction.output_text?.trim();
-    if (!raw) {
-      return res.status(502).json({ error: 'Extraction returned no structured output.' });
+    const parsed = safeParseModelJson(interaction.output_text, null);
+    if (!parsed) {
+      return res.status(502).json({ error: 'Structured extraction returned unreadable JSON. Local extracted text has been preserved.' });
     }
-    return res.json(JSON.parse(raw));
+    return res.json(parsed);
   } catch (err) {
     return handleGeminiError(err, res);
   }
 });
 
-app.post('/api/generate-section', async (req: Request, res: Response) => {
+app.post('/api/generate-section', requireOwnerSession, async (req: Request, res: Response) => {
   try {
     const { task, metadata, context, extraInput } = req.body ?? {};
     if (!task || typeof task !== 'string') {
@@ -322,7 +896,7 @@ Return JSON with critique, wordCount, and 4 focused suggestions strictly 15–20
           },
         },
       });
-      return res.json(JSON.parse(interaction.output_text?.trim() || '{}'));
+      return res.json(safeParseModelJson(interaction.output_text, { critique: 'No analysis returned.', wordCount: 0, suggestions: [] }));
     }
 
     if (task === 'title-only-full-draft') {
@@ -399,7 +973,7 @@ CRITICAL QUALITY RULES:
           },
         },
       });
-      return res.json(JSON.parse(interaction.output_text?.trim() || '{}'));
+      return res.json(safeParseModelJson(interaction.output_text, { sections: [], references: [], summaryNote: 'No content returned.' }));
     }
 
     if (task === 'questionnaire') {
@@ -456,7 +1030,7 @@ Include Section A (Socio-demographic characteristics) and sections aligned with 
           },
         },
       });
-      return res.json(JSON.parse(interaction.output_text?.trim() || '{}'));
+      return res.json(safeParseModelJson(interaction.output_text, { title: 'Questionnaire', instructions: '', sections: [] }));
     }
 
     if (task === 'clean-references') {
@@ -483,7 +1057,7 @@ ${String(extraInput || context || '').slice(0, 30000)}`,
           },
         },
       });
-      return res.json(JSON.parse(interaction.output_text?.trim() || '{}'));
+      return res.json(safeParseModelJson(interaction.output_text, { cleaned: [], removedCount: 0, notes: '' }));
     }
 
     if (task === 'draft-chapter') {
@@ -528,7 +1102,7 @@ ${String(context ?? '').slice(0, 20000)}`,
           },
         },
       });
-      return res.json(JSON.parse(interaction.output_text?.trim() || '{}'));
+      return res.json(safeParseModelJson(interaction.output_text, { sections: [], summaryNote: '' }));
     }
 
     if (task === 'chapter5') {
@@ -561,7 +1135,7 @@ ${String(extraInput ?? '').slice(0, 2000)}`,
           },
         },
       });
-      return res.json(JSON.parse(interaction.output_text?.trim() || '{}'));
+      return res.json(safeParseModelJson(interaction.output_text, { discussion: '', conclusion: '', recommendations: '', furtherResearch: '' }));
     }
 
     const interaction = await ai.interactions.create({
@@ -584,7 +1158,7 @@ Return clean plain text only.`,
   }
 });
 
-app.post('/api/fix-document', async (req: Request, res: Response) => {
+app.post('/api/fix-document', requireOwnerSession, async (req: Request, res: Response) => {
   try {
     const { metadata, sections, abstract, references } = req.body ?? {};
     const ai = getGeminiClient();
@@ -651,10 +1225,15 @@ ${payload}`,
       },
     });
 
-    return res.json(JSON.parse(interaction.output_text?.trim() || '{}'));
+    return res.json(safeParseModelJson(interaction.output_text, { summary: 'No audit summary returned.', issues: [], fixedAbstract: '' }));
   } catch (err) {
     return handleGeminiError(err, res);
   }
+});
+
+// Return JSON 404 for unknown /api/* routes so clients never get HTML for API calls
+app.use('/api', (_req: Request, res: Response) => {
+  res.status(404).json({ error: 'API endpoint not found.' });
 });
 
 async function startServer() {

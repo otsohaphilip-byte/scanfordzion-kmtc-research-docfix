@@ -21,7 +21,9 @@ export type ActiveModal =
   | 'chapter-builder'
   | 'proposal-mode'
   | 'dissertation-mode'
-  | 'complete-proposal';
+  | 'complete-proposal'
+  | 'title-bank'
+  | 'devices';
 
 export interface MetadataState {
   studentName: string;
@@ -139,6 +141,7 @@ export interface AppendicesState {
   workPlanTitle: string;
   workPlanColumns: string[];
   workPlanRows: GanttRow[];
+  workPlanNotes?: string;
   uploadedWorkPlanTable?: TableGridData;
   budgetTitle: string;
   budgetRows: BudgetRow[];
@@ -198,6 +201,7 @@ export interface ChecklistItem {
   detail: string;
   resolved: boolean;
   actionModal: ActiveModal;
+  actionTab?: string;
   severity: 'required' | 'recommended';
 }
 

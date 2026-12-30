@@ -1,4 +1,5 @@
 import { AppSettings, DraftDocument, HistoryLogEntry } from '../types/kmtc';
+import { safeJsonParse, safeStorageGet, safeStorageRemove, safeStorageSet } from './safeJson';
 
 const DRAFTS_KEY = 'kmtc_docfix_drafts_v1';
 const ACTIVE_ID_KEY = 'kmtc_docfix_active_id_v1';
@@ -16,83 +17,64 @@ export const DEFAULT_SETTINGS: AppSettings = {
 };
 
 export function loadDrafts(): DraftDocument[] {
-  try {
-    const raw = localStorage.getItem(DRAFTS_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
+  const raw = safeStorageGet(DRAFTS_KEY);
+  const parsed = safeJsonParse<unknown>(raw, []);
+  if (!Array.isArray(parsed)) return [];
+  return parsed.filter(
+    (d): d is DraftDocument =>
+      Boolean(d) && typeof d === 'object' && typeof (d as DraftDocument).id === 'string'
+  );
 }
 
 export function saveDrafts(drafts: DraftDocument[]): void {
   try {
-    localStorage.setItem(DRAFTS_KEY, JSON.stringify(drafts));
+    safeStorageSet(DRAFTS_KEY, JSON.stringify(drafts));
   } catch (err) {
     console.error('Could not save drafts locally (storage may be full):', err);
   }
 }
 
 export function loadActiveDraftId(): string | null {
-  try {
-    return localStorage.getItem(ACTIVE_ID_KEY);
-  } catch {
-    return null;
-  }
+  return safeStorageGet(ACTIVE_ID_KEY);
 }
 
 export function saveActiveDraftId(id: string): void {
-  try {
-    localStorage.setItem(ACTIVE_ID_KEY, id);
-  } catch {
-    // ignore storage errors
-  }
+  safeStorageSet(ACTIVE_ID_KEY, id);
 }
 
 export function loadSettings(): AppSettings {
-  try {
-    const raw = localStorage.getItem(SETTINGS_KEY);
-    if (!raw) return DEFAULT_SETTINGS;
-    return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
-  } catch {
-    return DEFAULT_SETTINGS;
+  const raw = safeStorageGet(SETTINGS_KEY);
+  const parsed = safeJsonParse<Partial<AppSettings>>(raw, {});
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { ...DEFAULT_SETTINGS };
   }
+  return { ...DEFAULT_SETTINGS, ...parsed };
 }
 
 export function saveSettings(settings: AppSettings): void {
   try {
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+    safeStorageSet(SETTINGS_KEY, JSON.stringify(settings));
   } catch {
     // ignore
   }
 }
 
 export function loadHistory(): HistoryLogEntry[] {
-  try {
-    const raw = localStorage.getItem(HISTORY_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
+  const raw = safeStorageGet(HISTORY_KEY);
+  const parsed = safeJsonParse<unknown>(raw, []);
+  return Array.isArray(parsed) ? (parsed as HistoryLogEntry[]) : [];
 }
 
 export function saveHistory(entries: HistoryLogEntry[]): void {
   try {
-    localStorage.setItem(HISTORY_KEY, JSON.stringify(entries.slice(0, 60)));
+    safeStorageSet(HISTORY_KEY, JSON.stringify(entries.slice(0, 60)));
   } catch {
     // ignore
   }
 }
 
 export function clearHistory(): void {
-  try {
-    localStorage.removeItem(HISTORY_KEY);
-  } catch {
-    // ignore
-  }
+  safeStorageRemove(HISTORY_KEY);
 }
 
 export function clearUnpinnedDrafts(drafts: DraftDocument[]): DraftDocument[] {

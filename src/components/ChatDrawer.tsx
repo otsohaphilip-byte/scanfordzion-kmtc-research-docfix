@@ -3,6 +3,7 @@ import { Send, Loader2, RotateCcw } from 'lucide-react';
 import { ChatMessage, DraftDocument } from '../types/kmtc';
 import { ModalShell } from './ModalShell';
 import { computeDocStats, uid } from '../lib/kmtcRules';
+import { safeFetchJson } from '../lib/safeJson';
 
 interface ChatDrawerProps {
   draft: DraftDocument;
@@ -62,25 +63,23 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({ draft, onClose }) => {
         `Ch4 tables: ${draft.chapter4Tables.length}`,
       ].join('\n');
 
-      const res = await fetch('/api/chat', {
+      const res = await safeFetchJson<{ reply?: string; error?: string }>('/api/chat', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           messages: nextHistory.map((m) => ({ role: m.role, content: m.content })),
           metadata: draft.metadata,
           documentSummary: summary,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data?.error || 'Could not reach DocFix assistant.');
+      if (!res.ok || !res.data?.reply) {
+        throw new Error(res.error || 'Could not reach DocFix assistant.');
       }
       setMessages((prev) => [
         ...prev,
         {
           id: uid('msg'),
           role: 'assistant',
-          content: data.reply,
+          content: res.data!.reply!,
           timestamp: new Date().toISOString(),
         },
       ]);

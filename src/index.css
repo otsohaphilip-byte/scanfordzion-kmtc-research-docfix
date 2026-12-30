@@ -31,11 +31,33 @@
   }
 }
 
+.wps-scroll-container {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+  touch-action: pan-y pinch-zoom;
+}
+
 .doc-preview-page {
   font-family: "Times New Roman", Times, serif;
   color: #000000;
   background-color: #ffffff;
-  box-shadow: 0 2px 16px rgba(29, 24, 25, 0.08);
+  box-shadow: 0 3px 18px rgba(29, 24, 25, 0.12);
+}
+
+.wps-sheet {
+  font-family: "Times New Roman", Times, serif;
+  color: #000000;
+  background-color: #ffffff;
+  box-shadow: 0 4px 20px rgba(29, 24, 25, 0.14);
+  /* Proportional A4 margins: Left 40mm (1.5in / 210mm = 19%), Right/Top/Bottom 25mm (1in = 12%) */
+  padding: 8% 8% 8% 12%;
+}
+
+@media (min-width: 640px) {
+  .wps-sheet {
+    min-height: 920px;
+    padding: 96px 96px 96px 144px; /* Exact 1in top/right/bottom, 1.5in left at 96dpi */
+  }
 }
 
 .pb-safe {
@@ -57,6 +79,33 @@
 ::-webkit-scrollbar-thumb {
   background: rgba(109, 27, 42, 0.18);
   border-radius: 999px;
+}
+
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 1in 1in 1in 1.5in;
+  }
+  header, nav, .no-print {
+    display: none !important;
+  }
+  body, html {
+    background: #ffffff !important;
+  }
+  .wps-sheet, .doc-preview-page {
+    box-shadow: none !important;
+    border: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    max-width: 100% !important;
+    min-height: auto !important;
+    page-break-after: always;
+    break-after: page;
+  }
+  .wps-sheet:last-child {
+    page-break-after: auto;
+    break-after: auto;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

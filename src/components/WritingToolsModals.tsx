@@ -16,6 +16,7 @@ import {
   isUnverifiedReference,
   uid,
 } from '../lib/kmtcRules';
+import { safeFetchJson } from '../lib/safeJson';
 import { ModalShell } from './ModalShell';
 
 /* ============ TITLE HELPER + TITLE-ONLY FULL DRAFT MODE ============ */
@@ -23,8 +24,9 @@ export const TitleHelperModal: React.FC<{
   draft: DraftDocument;
   onApplyTitle: (title: string) => void;
   onTitleOnlyGenerate: (title: string, generatedPayload: Record<string, unknown>) => void;
+  onOpenTitleBank?: () => void;
   onClose: () => void;
-}> = ({ draft, onApplyTitle, onTitleOnlyGenerate, onClose }) => {
+}> = ({ draft, onApplyTitle, onTitleOnlyGenerate, onOpenTitleBank, onClose }) => {
   const [topic, setTopic] = useState(draft.metadata.exactTitle);
   const [loading, setLoading] = useState(false);
   const [fullLoading, setFullLoading] = useState(false);
@@ -39,18 +41,20 @@ export const TitleHelperModal: React.FC<{
     setLoading(true);
     setError('');
     try {
-      const res = await fetch('/api/generate-section', {
+      const res = await safeFetchJson<{
+        critique: string;
+        wordCount: number;
+        suggestions: Array<{ title: string; wordCount: number; rationale: string }>;
+      }>('/api/generate-section', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           task: 'title-helper',
           metadata: draft.metadata,
           extraInput: topic,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Title analysis failed.');
-      setResult(data);
+      if (!res.ok || !res.data) throw new Error(res.error || 'Title analysis failed.');
+      setResult(res.data);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to analyse title.');
     } finally {
@@ -63,18 +67,16 @@ export const TitleHelperModal: React.FC<{
     setFullLoading(true);
     setError('');
     try {
-      const res = await fetch('/api/generate-section', {
+      const res = await safeFetchJson<Record<string, unknown>>('/api/generate-section', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           task: 'title-only-full-draft',
           metadata: { ...draft.metadata, exactTitle: topic.trim() },
           extraInput: topic.trim(),
         }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Title-only full draft failed.');
-      onTitleOnlyGenerate(topic.trim(), data);
+      if (!res.ok || !res.data) throw new Error(res.error || 'Title-only full draft failed.');
+      onTitleOnlyGenerate(topic.trim(), res.data);
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not generate full draft.');
@@ -145,6 +147,15 @@ export const TitleHelperModal: React.FC<{
             {fullLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileText className="h-4 w-4" />}
             {fullLoading ? 'Generating Full Draft…' : 'Title-Only Full Draft'}
           </button>
+          {onOpenTitleBank && (
+            <button
+              type="button"
+              onClick={onOpenTitleBank}
+              className="flex min-h-[44px] items-center gap-2 rounded-xl border border-[#6D1B2A]/30 bg-white px-4 text-sm font-semibold text-[#6D1B2A] hover:bg-[#F6ECEE]"
+            >
+              Browse Title Bank
+            </button>
+          )}
         </div>
         <p className="text-[11px] text-[#655B5D]">
           Title-Only Mode generates preliminary pages, active chapters with in-text APA citations, Problem Statement evidence prompts, and ≥10 references targeting your study type ({draft.metadata.studyType}). Unfilled personal fields stay flagged as <span className="font-mono">[VERIFY: field_name]</span>.
@@ -208,20 +219,22 @@ export const ReferencesModal: React.FC<{
     setError('');
     setStatus('');
     try {
-      const res = await fetch('/api/generate-section', {
+      const res = await safeFetchJson<{
+        cleaned?: string[];
+        removedCount?: number;
+        notes?: string;
+      }>('/api/generate-section', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           task: 'clean-references',
           metadata: draft.metadata,
           extraInput: rawText,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Reference cleanup failed.');
-      const list = Array.isArray(data.cleaned) ? data.cleaned : [];
+      if (!res.ok || !res.data) throw new Error(res.error || 'Reference cleanup failed.');
+      const list = Array.isArray(res.data.cleaned) ? res.data.cleaned : [];
       setRawText(list.join('\n'));
-      setStatus(`APA A–Z formatted (${data.removedCount ?? 0} invalid line(s) removed). ${data.notes ?? ''}`);
+      setStatus(`APA A–Z formatted (${res.data.removedCount ?? 0} invalid line(s) removed). ${res.data.notes ?? ''}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to clean references.');
     } finally {
@@ -321,9 +334,13 @@ export const Chapter5Modal: React.FC<{
       const ch4Summary = draft.chapter4Tables
         .map((t) => `Table ${t.number}: ${t.title} — ${t.rows.map((r) => `${r.category}: ${r.frequency}`).join(', ')}`)
         .join('\n');
-      const res = await fetch('/api/generate-section', {
+      const res = await safeFetchJson<{
+        discussion?: string;
+        conclusion?: string;
+        recommendations?: string;
+        furtherResearch?: string;
+      }>('/api/generate-section', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           task: 'chapter5',
           metadata: draft.metadata,
@@ -331,11 +348,10 @@ export const Chapter5Modal: React.FC<{
           extraInput: notes,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Could not generate Chapter 5.');
-      setDiscussion(data.discussion ?? '');
-      setConclusion(data.conclusion ?? '');
-      setRecommendations(`${data.recommendations ?? ''}\n\n${data.furtherResearch ?? ''}`.trim());
+      if (!res.ok || !res.data) throw new Error(res.error || 'Could not generate Chapter 5.');
+      setDiscussion(res.data.discussion ?? '');
+      setConclusion(res.data.conclusion ?? '');
+      setRecommendations(`${res.data.recommendations ?? ''}\n\n${res.data.furtherResearch ?? ''}`.trim());
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Generation error.');
     } finally {
@@ -431,9 +447,12 @@ export const FixDocumentModal: React.FC<{
     setLoading(true);
     setError('');
     try {
-      const res = await fetch('/api/fix-document', {
+      const res = await safeFetchJson<{
+        summary: string;
+        issues: AuditIssue[];
+        fixedAbstract: string;
+      }>('/api/fix-document', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           metadata: draft.metadata,
           sections: draft.sections,
@@ -441,9 +460,8 @@ export const FixDocumentModal: React.FC<{
           references: draft.references,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Document audit failed.');
-      setAudit(data);
+      if (!res.ok || !res.data) throw new Error(res.error || 'Document audit failed.');
+      setAudit(res.data);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to audit document.');
     } finally {
@@ -588,9 +606,11 @@ export const ChapterStudioModal: React.FC<{
     setStatus('');
     try {
       const chHeading = getChapterHeading(ch, targetType);
-      const res = await fetch('/api/generate-section', {
+      const res = await safeFetchJson<{
+        sections?: Array<{ id?: string; chapter: number; heading: string; content: string }>;
+        summaryNote?: string;
+      }>('/api/generate-section', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           task: 'draft-chapter',
           metadata: { ...draft.metadata, studyType: targetType },
@@ -598,9 +618,8 @@ export const ChapterStudioModal: React.FC<{
           extraInput: chHeading,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Could not draft chapter.');
-      const incoming = (data.sections ?? []) as Array<{ id?: string; chapter: number; heading: string; content: string }>;
+      if (!res.ok || !res.data) throw new Error(res.error || 'Could not draft chapter.');
+      const incoming = res.data.sections ?? [];
       onUpdateDraft((prev) => {
         const nextSections: DocumentSection[] = [...prev.sections];
         incoming.forEach((sec, idx) => {
@@ -624,7 +643,7 @@ export const ChapterStudioModal: React.FC<{
         };
       });
       onLogAction(`Drafted Chapter ${ch} (${targetType})`, 'generated');
-      setStatus(`${chHeading} drafted cleanly. ${data.summaryNote ?? ''}`);
+      setStatus(`${chHeading} drafted cleanly. ${res.data.summaryNote ?? ''}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Drafting failed.');
     } finally {

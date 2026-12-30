@@ -802,6 +802,7 @@ export function computeMissingChecklist(draft: DraftDocument): ChecklistItem[] {
           (draft.appendices.budgetRows.length > 0 || draft.appendices.uploadedBudgetTable)
       ),
       actionModal: 'appendix',
+      actionTab: 'budget',
       severity: 'required',
     },
     {
@@ -812,6 +813,7 @@ export function computeMissingChecklist(draft: DraftDocument): ChecklistItem[] {
         : 'Add participant information sheet and informed consent form.',
       resolved: Boolean(draft.appendices.consentForm.trim()),
       actionModal: 'appendix',
+      actionTab: 'consent',
       severity: 'required',
     },
     {
@@ -823,6 +825,7 @@ export function computeMissingChecklist(draft: DraftDocument): ChecklistItem[] {
           : 'Upload scanned authorization/ethics approval letter(s).',
       resolved: draft.appendices.approvalLetters.length > 0,
       actionModal: 'appendix',
+      actionTab: 'images',
       severity: 'recommended',
     },
     {
@@ -834,6 +837,7 @@ export function computeMissingChecklist(draft: DraftDocument): ChecklistItem[] {
           : 'Upload a real Google Maps screenshot/photo into Appendix V.',
       resolved: draft.appendices.studyAreaMaps.length > 0,
       actionModal: 'appendix',
+      actionTab: 'images',
       severity: 'recommended',
     },
   ];

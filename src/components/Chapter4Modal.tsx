@@ -17,6 +17,7 @@ import {
 import { Plus, Trash2, Loader2, AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { Chapter4Table, DraftDocument } from '../types/kmtc';
 import { uid } from '../lib/kmtcRules';
+import { safeFetchJson } from '../lib/safeJson';
 import { ModalShell } from './ModalShell';
 
 interface Chapter4ModalProps {
@@ -181,9 +182,8 @@ export const Chapter4Modal: React.FC<Chapter4ModalProps> = ({
       const tableText = tbl.rows
         .map((r) => `${r.category}: ${r.frequency} (${(((Number(r.frequency) || 0) / total) * 100).toFixed(1)}%)`)
         .join('\n');
-      const res = await fetch('/api/generate-section', {
+      const res = await safeFetchJson<{ text?: string; error?: string }>('/api/generate-section', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           task: 'chapter4-narrative',
           metadata: draft.metadata,
@@ -191,9 +191,8 @@ export const Chapter4Modal: React.FC<Chapter4ModalProps> = ({
           extraInput: 'Write a concise 2–4 sentence past-tense academic interpretation citing exact frequencies and percentages.',
         }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Could not draft interpretation.');
-      updateTable(tbl.id, { narrative: data.text });
+      if (!res.ok || !res.data?.text) throw new Error(res.error || 'Could not draft interpretation.');
+      updateTable(tbl.id, { narrative: res.data.text });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Narrative generation failed.');
     } finally {

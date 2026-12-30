@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import { Download, Loader2, ShieldCheck, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { Download, Loader2, ShieldCheck, AlertCircle, CheckCircle2, FileText, Printer } from 'lucide-react';
 import { AppSettings, ActiveModal, DraftDocument } from '../types/kmtc';
 import { computeComplianceChecks, computeDocStats, computeMissingChecklist } from '../lib/kmtcRules';
 import { generateKmtcDocx } from '../lib/docxExport';
+import { generateKmtcDocHtml } from '../lib/docExport';
 
 interface DownloadViewProps {
   draft: DraftDocument;
@@ -60,6 +61,26 @@ export const DownloadView: React.FC<DownloadViewProps> = ({
       setError(err instanceof Error ? err.message : 'Export failed.');
     } finally {
       setExporting(false);
+    }
+  };
+
+  const handleExportDoc = () => {
+    setError('');
+    setDoneMsg('');
+    try {
+      const { blob, fileName } = generateKmtcDocHtml(draft, settings);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      onExported(fileName);
+      setDoneMsg(`Exported ${fileName} — editable Word (.doc) file.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'DOC export failed.');
     }
   };
 
@@ -153,6 +174,25 @@ export const DownloadView: React.FC<DownloadViewProps> = ({
           {exporting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
           {exporting ? 'Building Word Document…' : 'Download Final Word (.docx)'}
         </button>
+
+        <div className="mt-2.5 grid grid-cols-2 gap-2.5">
+          <button
+            type="button"
+            onClick={handleExportDoc}
+            className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-stone-300 bg-white px-4 text-xs font-semibold text-[#1D1819] hover:bg-stone-50"
+          >
+            <FileText className="h-4 w-4 text-[#6D1B2A]" />
+            Export Word (.doc)
+          </button>
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[#C5A059] bg-[#FBF6EB] px-4 text-xs font-semibold text-[#543E14]"
+          >
+            <Printer className="h-4 w-4" />
+            Print / Save PDF
+          </button>
+        </div>
 
         {doneMsg && (
           <p className="mt-3 text-center text-xs font-medium text-emerald-700">{doneMsg}</p>

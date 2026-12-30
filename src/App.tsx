@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   BarChart3,
+  BookMarked,
   BookOpen,
   Calculator,
   CheckSquare,
@@ -8,6 +9,7 @@ import {
   Clock,
   Download,
   Eye,
+  EyeOff,
   FileCheck2,
   FilePlus2,
   FileSpreadsheet,
@@ -23,6 +25,7 @@ import {
   Plus,
   ScanSearch,
   Settings,
+  Shield,
   Sparkles,
   Trash2,
   Type,
@@ -77,6 +80,12 @@ import {
 import { UploadPanel } from './components/UploadPanel';
 import { DocumentPreview } from './components/DocumentPreview';
 import { DownloadView } from './components/DownloadView';
+import { TitleBankModal } from './components/TitleBankModal';
+import {
+  DeviceManagerModal,
+  OwnerAuthGate,
+  OwnerSessionInfo,
+} from './components/OwnerAuthGate';
 
 interface ActionCardDef {
   id: string;
@@ -88,6 +97,7 @@ interface ActionCardDef {
 }
 
 export default function App() {
+  const [ownerSession, setOwnerSession] = useState<OwnerSessionInfo | null>(null);
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
   const [drafts, setDrafts] = useState<DraftDocument[]>(() => {
     const saved = loadDrafts();
@@ -102,9 +112,16 @@ export default function App() {
   const [activeId, setActiveId] = useState<string>(() => loadActiveDraftId() || '');
   const [history, setHistory] = useState<HistoryLogEntry[]>(() => loadHistory());
   const [tab, setTab] = useState<AppTab>('home');
+  const [previewMode, setPreviewMode] = useState<'wps' | 'edit'>('wps');
   const [modal, setModal] = useState<ActiveModal>(null);
+  const [modalTab, setModalTab] = useState<string | undefined>(undefined);
   const [toast, setToast] = useState<string>('');
   const [quickDownloading, setQuickDownloading] = useState(false);
+
+  const openModalWithTab = (nextModal: ActiveModal, nextTab?: string) => {
+    setModalTab(nextTab);
+    setModal(nextModal);
+  };
 
   const isOnline = useOnlineStatus();
   const { isInstallable, isInstalled, install } = usePWAInstall();
@@ -284,7 +301,14 @@ export default function App() {
       title: 'Title Helper',
       subtitle: '15–20 word titles & title-only draft',
       icon: Type,
-      onClick: () => setModal('title-helper'),
+      onClick: () => openModalWithTab('title-helper'),
+    },
+    {
+      id: 'title-bank',
+      title: 'Medical Title Bank',
+      subtitle: 'Searchable clinical titles + site insert',
+      icon: BookMarked,
+      onClick: () => openModalWithTab('title-bank'),
     },
     {
       id: 'dissertation',
@@ -362,10 +386,20 @@ export default function App() {
 
   const displayTitle = activeDraft.metadata.exactTitle.trim() || activeDraft.fileName;
 
+  if (!ownerSession) {
+    return (
+      <OwnerAuthGate
+        onAuthenticated={(sess) => {
+          setOwnerSession(sess);
+        }}
+      />
+    );
+  }
+
   return (
     <div className="min-h-screen bg-[#F7F5F2] pb-20 text-[#1D1819]">
       <header className="sticky top-0 z-30 border-b border-stone-200/80 bg-white/95 backdrop-blur-md">
-        <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-4 px-4">
+        <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-2 px-4">
           <button
             type="button"
             onClick={() => setTab('home')}
@@ -374,7 +408,7 @@ export default function App() {
             KMTC DocFix
           </button>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 shrink-0">
             {!isInstalled && isInstallable && (
               <button
                 type="button"
@@ -386,8 +420,41 @@ export default function App() {
             )}
             <button
               type="button"
+              onClick={() => {
+                if (tab === 'preview') {
+                  setPreviewMode((m) => (m === 'wps' ? 'edit' : 'wps'));
+                } else {
+                  setPreviewMode('wps');
+                  setTab('preview');
+                }
+              }}
+              aria-label="Toggle WPS Sheet Preview"
+              title={tab === 'preview' ? (previewMode === 'wps' ? 'Switch to Compact / Edit View' : 'Switch to WPS Sheet View') : 'Open WPS Sheet Preview'}
+              className={`flex h-10 w-10 items-center justify-center rounded-xl border transition-colors ${
+                tab === 'preview' && previewMode === 'wps'
+                  ? 'border-[#6D1B2A] bg-[#F6ECEE] text-[#6D1B2A]'
+                  : 'border-stone-200 bg-white text-[#655B5D] hover:text-[#6D1B2A]'
+              }`}
+            >
+              {tab === 'preview' && previewMode === 'edit' ? (
+                <EyeOff className="h-4 w-4" />
+              ) : (
+                <Eye className="h-4 w-4" />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => openModalWithTab('devices')}
+              aria-label="Owner access and devices"
+              title="Owner Access, PIN & Devices"
+              className="flex h-10 w-10 items-center justify-center rounded-xl border border-stone-200 bg-white text-[#655B5D] hover:border-[#C5A059] hover:text-[#6D1B2A]"
+            >
+              <Shield className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
               onClick={() => setTab('download')}
-              className="flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#6D1B2A] px-4 text-xs font-semibold text-white transition-colors hover:bg-[#541420] whitespace-nowrap shrink-0"
+              className="flex min-h-[40px] items-center gap-1.5 rounded-xl bg-[#6D1B2A] px-3.5 text-xs font-semibold text-white transition-colors hover:bg-[#541420] whitespace-nowrap shrink-0"
             >
               <Download className="h-3.5 w-3.5" />
               Download
@@ -694,7 +761,7 @@ export default function App() {
               updateActiveDraft(updater);
               logActivity('Uploaded & scanned file', 'saved');
             }}
-            onOpenModal={(m) => setModal(m)}
+            onOpenModal={openModalWithTab}
           />
         )}
 
@@ -703,7 +770,7 @@ export default function App() {
             <div className="rounded-2xl border border-stone-200 bg-white p-5">
               <h2 className="text-lg font-bold text-[#1D1819]">Generate & Complete</h2>
               <p className="mt-1 text-xs text-[#655B5D]">
-                Build chapters, clean APA references (≥10 verifiable), lock sample size (including manual override), or create ≥5 dynamic Chapter 4 tables and charts.
+                Build chapters, search the Medical Title Bank, clean APA references (≥10 verifiable), lock sample size (including manual override), or create ≥5 dynamic Chapter 4 tables and charts.
               </p>
             </div>
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
@@ -734,7 +801,15 @@ export default function App() {
           <DocumentPreview
             draft={activeDraft}
             settings={settings}
+            previewMode={previewMode}
+            onTogglePreviewMode={() => setPreviewMode((m) => (m === 'wps' ? 'edit' : 'wps'))}
             onToggleTocNumbers={handleToggleTocNumbers}
+            onUpdateDraft={updateActiveDraft}
+            onOpenModal={openModalWithTab}
+            onExported={(label) => {
+              logActivity(label, 'exported');
+              showToast(label);
+            }}
           />
         )}
 
@@ -743,8 +818,8 @@ export default function App() {
             draft={activeDraft}
             settings={settings}
             onToggleTocNumbers={handleToggleTocNumbers}
-            onExported={() => logActivity('Exported Word (.docx)', 'exported')}
-            onOpenModal={(m) => setModal(m)}
+            onExported={(label) => logActivity(`Exported ${label}`, 'exported')}
+            onOpenModal={(m) => openModalWithTab(m)}
           />
         )}
       </main>
@@ -887,6 +962,41 @@ export default function App() {
             logActivity('Generated title-only full draft', 'generated');
             showToast('Title-only full draft generated');
           }}
+          onOpenTitleBank={() => openModalWithTab('title-bank')}
+          onClose={() => setModal(null)}
+        />
+      )}
+
+      {modal === 'title-bank' && (
+        <TitleBankModal
+          currentStudySite={activeDraft.metadata.studySite}
+          currentDepartment={activeDraft.metadata.department}
+          onUseTitle={(title, department, programme, studySite) => {
+            updateActiveDraft((prev) => ({
+              ...prev,
+              metadata: {
+                ...prev.metadata,
+                exactTitle: title,
+                department: prev.metadata.department.trim() || department,
+                programmeFullName: prev.metadata.programmeFullName.trim() || programme,
+                studySite: studySite || prev.metadata.studySite,
+              },
+              updatedAt: new Date().toISOString(),
+            }));
+            logActivity('Selected title from Title Bank', 'saved', undefined, department);
+            showToast('Title applied to cover page, declaration & preview');
+          }}
+          onClose={() => setModal(null)}
+        />
+      )}
+
+      {modal === 'devices' && (
+        <DeviceManagerModal
+          session={ownerSession}
+          onLock={() => {
+            setModal(null);
+            setOwnerSession(null);
+          }}
           onClose={() => setModal(null)}
         />
       )}
@@ -996,6 +1106,7 @@ export default function App() {
       {modal === 'appendix' && (
         <AppendixModal
           draft={activeDraft}
+          initialTab={modalTab}
           onSave={(appendices) => {
             updateActiveDraft((prev) => ({
               ...prev,

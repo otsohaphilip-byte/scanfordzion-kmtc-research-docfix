@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Loader2, Copy, Download, Check, Plus, Trash2 } from 'lucide-react';
 import { DraftDocument, QuestionnaireData } from '../types/kmtc';
 import { exportQuestionnaireCSV, exportQuestionnaireGoogleFormsText, uid } from '../lib/kmtcRules';
+import { safeFetchJson } from '../lib/safeJson';
 import { ModalShell } from './ModalShell';
 
 interface QuestionnaireModalProps {
@@ -25,9 +26,8 @@ export const QuestionnaireModal: React.FC<QuestionnaireModalProps> = ({
     setLoading(true);
     setError('');
     try {
-      const res = await fetch('/api/generate-section', {
+      const res = await safeFetchJson<QuestionnaireData & { error?: string }>('/api/generate-section', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           task: 'questionnaire',
           metadata: draft.metadata,
@@ -35,9 +35,10 @@ export const QuestionnaireModal: React.FC<QuestionnaireModalProps> = ({
           extraInput: instructions,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to generate questionnaire.');
-      setQuestionnaire(data);
+      if (!res.ok || !res.data || !Array.isArray(res.data.sections)) {
+        throw new Error(res.error || 'Failed to generate questionnaire.');
+      }
+      setQuestionnaire(res.data);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Generation error.');
     } finally {
