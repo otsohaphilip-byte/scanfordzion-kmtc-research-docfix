@@ -8,6 +8,7 @@ import {
   getChapterHeading,
   getDeclarationStatement,
   getSubmissionStatement,
+  parseApaReferenceSegments,
   sanitizeAndOrderSections,
   sanitizeExportFileName,
   syncField,
@@ -133,7 +134,7 @@ export function generateKmtcDocHtml(draft: DraftDocument, settings: AppSettings)
     .map(
       (entry) => `
       <tr>
-        <td style="border-bottom:1pt dotted #999;padding:3pt 6pt 3pt ${entry.level === 2 ? '20pt' : '0'};font-weight:${entry.level === 1 ? 'bold' : 'normal'};color:${entry.isFigureOrTable ? tocBlue : '#000'};">
+        <td style="border-bottom:1pt dotted #999;padding:3pt 6pt 3pt ${entry.level === 2 ? '20pt' : '0'};font-weight:${entry.level === 1 ? 'bold' : 'normal'};color:${tocBlue};">
           ${escapeHtml(entry.label)}
         </td>
         <td style="border-bottom:1pt dotted #999;padding:3pt 0;width:44pt;text-align:right;font-weight:${entry.level === 1 ? 'bold' : 'normal'};color:${tocBlue};">
@@ -155,7 +156,7 @@ export function generateKmtcDocHtml(draft: DraftDocument, settings: AppSettings)
       ? draft.chapter4Tables
           .map(
             (t) =>
-              `<p style="margin:3pt 0;"><strong style="color:${tocBlue};">Table ${escapeHtml(t.number)}:</strong> ${escapeHtml(t.title)}</p>`
+              `<p style="margin:3pt 0;color:${tocBlue};"><strong>Table ${escapeHtml(t.number)}:</strong> ${escapeHtml(t.title)}</p>`
           )
           .join('\n')
       : '<p style="font-style:italic;color:#555;">No tables added yet.</p>';
@@ -174,7 +175,7 @@ export function generateKmtcDocHtml(draft: DraftDocument, settings: AppSettings)
       ? figs
           .map(
             (t) =>
-              `<p style="margin:3pt 0;"><strong style="color:${tocBlue};">Figure ${escapeHtml(t.figureNumber)}:</strong> ${escapeHtml(t.figureCaption)}</p>`
+              `<p style="margin:3pt 0;color:${tocBlue};"><strong>Figure ${escapeHtml(t.figureNumber)}:</strong> ${escapeHtml(t.figureCaption)}</p>`
           )
           .join('\n')
       : '<p style="font-style:italic;color:#555;">No figures added yet.</p>';
@@ -244,9 +245,6 @@ export function generateKmtcDocHtml(draft: DraftDocument, settings: AppSettings)
 
     let ch4TablesHtml = '';
     if (ch === 4 && draft.chapter4Tables.length > 0) {
-      if (draft.isIllustrativeDataMode) {
-        ch4TablesHtml += `<p style="text-align:center;font-weight:bold;font-style:italic;color:#9B7B3C;border:1pt solid #C5A059;padding:6pt;">WATERMARK — ILLUSTRATIVE DRAFT DATA ONLY (REPLACE BEFORE SUBMISSION)</p>`;
-      }
       ch4TablesHtml += draft.chapter4Tables
         .map((tbl) => {
           const total = tbl.rows.reduce((s, r) => s + (Number(r.frequency) || 0), 0) || 1;
@@ -297,12 +295,14 @@ export function generateKmtcDocHtml(draft: DraftDocument, settings: AppSettings)
   const refsHtml =
     refs.length > 0
       ? refs
-          .map(
-            (r) =>
-              `<p style="margin:0 0 8pt 28pt;text-indent:-28pt;line-height:115%;text-align:left;">${escapeHtml(r)}</p>`
-          )
+          .map((r) => {
+            const inner = parseApaReferenceSegments(r)
+              .map((seg) => (seg.italics ? `<i>${escapeHtml(seg.text)}</i>` : escapeHtml(seg.text)))
+              .join('');
+            return `<p style="margin:0 0 8pt 28pt;text-indent:-28pt;line-height:115%;text-align:left;">${inner}</p>`;
+          })
           .join('\n')
-      : '<p style="font-style:italic;color:#555;">No APA references added yet (minimum 10 verifiable references recommended).</p>';
+      : '<p style="font-style:italic;color:#555;">No APA references added yet (up to 10 verifiable APA 7th references).</p>';
   parts.push(`
     <h2 style="text-align:center;font-size:${fontPt + 1}pt;text-transform:uppercase;margin-bottom:16pt;">REFERENCES</h2>
     ${refsHtml}

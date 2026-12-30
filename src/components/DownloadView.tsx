@@ -180,8 +180,8 @@ export const DownloadView: React.FC<DownloadViewProps> = ({
           </div>
           <div>
             <span className="text-[#655B5D]">References</span>
-            <div className="mt-0.5 font-mono font-semibold text-[#1D1819] tabular-nums">
-              {stats.referenceCount}
+            <div className={`mt-0.5 font-mono font-semibold tabular-nums ${stats.referenceCount > 10 ? 'text-red-700' : 'text-[#1D1819]'}`}>
+              {stats.referenceCount} / 10
             </div>
           </div>
         </div>
@@ -227,7 +227,18 @@ export const DownloadView: React.FC<DownloadViewProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => (onPrintPdf ? onPrintPdf() : window.print())}
+            onClick={() => {
+              if (onPrintPdf) {
+                onPrintPdf();
+              } else {
+                const prev = document.title;
+                document.title = finalDocxName.replace(/\.docx$/i, '');
+                window.print();
+                window.setTimeout(() => {
+                  document.title = prev;
+                }, 600);
+              }
+            }}
             className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[#C5A059] bg-[#FBF6EB] px-4 text-xs font-semibold text-[#543E14]"
           >
             <Printer className="h-4 w-4" />
@@ -276,7 +287,7 @@ export const DownloadView: React.FC<DownloadViewProps> = ({
         <h3 className="text-sm font-bold text-[#1D1819]">Export Specification (WPS Office & Microsoft Word)</h3>
         <p className="mt-2">
           A4 paper · Left 40 mm (1.5 in), Top/Right/Bottom 25 mm (1 in) · Times New Roman {settings.fontSize}pt black ·{' '}
-          {settings.bodyAlignment === 'left' ? 'Left aligned' : 'Justified'} double-spaced body · Single-spaced cover, abstract & hanging-indent APA references · Unnumbered cover · Bottom-centre Roman (i, ii, iii) prelims · Arabic (1, 2, 3) main body · Cross-device fixed TOC table (light-blue numbers) · Bounded map width (≤15.2 cm / 6.0 in) · No KMTC logo.
+          {settings.bodyAlignment === 'left' ? 'Left aligned' : 'Justified'} double-spaced body · Single-spaced cover, abstract &amp; hanging-indent APA references (strictly max 10, A–Z with italics) · Sample size n &lt; 100 · 20 objective-aligned questionnaires · Unnumbered cover · Bottom-centre Roman (i, ii, iii) prelims · Arabic (1, 2, 3) main body · Light-blue TOC, List of Tables &amp; List of Figures · Bounded map width (≤15.2 cm / 6.0 in) · No KMTC logo.
         </p>
         <p className="mt-2 text-[#1D1819]">
           Checklist status: <strong>{checklist.filter((c) => c.resolved).length}/{checklist.length}</strong> ready.

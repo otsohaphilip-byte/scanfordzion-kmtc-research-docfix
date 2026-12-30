@@ -7,6 +7,7 @@ import {
   StudyType,
 } from '../types/kmtc';
 import {
+  MAX_APA_REFERENCES,
   cleanReferencesList,
   computeComplianceChecks,
   countWords,
@@ -14,6 +15,7 @@ import {
   getBlueprintSections,
   getChapterHeading,
   isUnverifiedReference,
+  parseApaReferenceSegments,
   sanitizeAndOrderSections,
   stripForeignHeadingsFromProse,
   uid,
@@ -27,9 +29,10 @@ export const TitleHelperModal: React.FC<{
   draft: DraftDocument;
   onApplyTitle: (title: string) => void;
   onTitleOnlyGenerate: (title: string, generatedPayload: Record<string, unknown>) => void;
+  onInstantTitleProposal?: (title: string) => void;
   onOpenTitleBank?: () => void;
   onClose: () => void;
-}> = ({ draft, onApplyTitle, onTitleOnlyGenerate, onOpenTitleBank, onClose }) => {
+}> = ({ draft, onApplyTitle, onTitleOnlyGenerate, onInstantTitleProposal, onOpenTitleBank, onClose }) => {
   const [topic, setTopic] = useState(draft.metadata.exactTitle);
   const [loading, setLoading] = useState(false);
   const [fullLoading, setFullLoading] = useState(false);
@@ -140,11 +143,25 @@ export const TitleHelperModal: React.FC<{
           />
         </label>
         <div className="flex flex-wrap gap-2">
+          {onInstantTitleProposal && (
+            <button
+              type="button"
+              disabled={loading || fullLoading || !topic.trim()}
+              onClick={() => {
+                onInstantTitleProposal(topic.trim());
+                onClose();
+              }}
+              className="flex min-h-[44px] items-center gap-2 rounded-xl bg-[#6D1B2A] px-4 text-sm font-bold text-white hover:bg-[#541420] disabled:opacity-50"
+            >
+              <Sparkles className="h-4 w-4" />
+              Generate Complete Proposal (Instant)
+            </button>
+          )}
           <button
             type="button"
             disabled={loading || fullLoading || !topic.trim()}
             onClick={runHelper}
-            className="flex min-h-[44px] items-center gap-2 rounded-xl bg-[#6D1B2A] px-4 text-sm font-semibold text-white disabled:opacity-50"
+            className="flex min-h-[44px] items-center gap-2 rounded-xl border border-[#6D1B2A] bg-white px-4 text-sm font-semibold text-[#6D1B2A] hover:bg-[#F6ECEE] disabled:opacity-50"
           >
             {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
             Suggest 15–20 Word Titles
@@ -156,7 +173,7 @@ export const TitleHelperModal: React.FC<{
             className="flex min-h-[44px] items-center gap-2 rounded-xl border border-[#C5A059] bg-[#FBF6EB] px-4 text-sm font-semibold text-[#543E14] disabled:opacity-50"
           >
             {fullLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileText className="h-4 w-4" />}
-            {fullLoading ? 'Generating Full Draft…' : 'Title-Only Full Draft'}
+            {fullLoading ? 'Generating AI Draft…' : 'AI Title-Only Polish'}
           </button>
           {onOpenTitleBank && (
             <button
@@ -169,7 +186,7 @@ export const TitleHelperModal: React.FC<{
           )}
         </div>
         <p className="text-[11px] text-[#655B5D]">
-          Title-Only Mode generates preliminary pages, active chapters with in-text APA citations, Problem Statement evidence prompts, and ≥10 references targeting your study type ({draft.metadata.studyType}). Unfilled personal fields stay flagged as <span className="font-mono">[VERIFY: field_name]</span>.
+          <strong>Generate Complete Proposal (Instant)</strong> creates Cover Page, Abstract, Chapters 1–3, strictly <strong>10 APA references (with italics)</strong>, <strong>20 objective-aligned questionnaires</strong>, sample size <span className="font-mono">n &lt; 100</span>, Budget &amp; Gantt chart immediately without waiting on an LLM. Existing student details are preserved (never defaults to Clinical Medicine).
         </p>
         {error && <p className="text-xs text-red-700">{error}</p>}
         {result && (
@@ -218,11 +235,16 @@ export const ReferencesModal: React.FC<{
 
   const lines = rawText.split('\n').map((l) => l.trim()).filter(Boolean);
   const unverified = lines.filter(isUnverifiedReference);
+  const previewRefs = lines.slice(0, MAX_APA_REFERENCES);
 
   const localClean = () => {
-    const { cleaned, removedCount } = cleanReferencesList(rawText);
+    const { cleaned, removedCount, trimmedOverCap } = cleanReferencesList(rawText);
     setRawText(cleaned.join('\n'));
-    setStatus(`Sorted A–Z and cleaned (${removedCount} junk/duplicate line(s) removed).`);
+    const extra =
+      trimmedOverCap > 0
+        ? ` Kept the ${MAX_APA_REFERENCES} most relevant references (trimmed ${trimmedOverCap} over the strict cap of ${MAX_APA_REFERENCES}).`
+        : '';
+    setStatus(`Sorted A–Z and cleaned (${removedCount} junk/duplicate line(s) removed).${extra}`);
   };
 
   const smartClean = async () => {
@@ -259,14 +281,14 @@ export const ReferencesModal: React.FC<{
 
   return (
     <ModalShell
-      title="References Manager"
-      subtitle="APA 7th · Target ≥10 verifiable references · A–Z · Single-spaced · Hanging indent"
+      title="References Manager (Max 10)"
+      subtitle="APA 7th · Strictly max 10 references · A–Z · Italics (journals, books & volumes) · Hanging indent"
       onClose={onClose}
       wide
       footer={
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className={`text-xs font-medium tabular-nums ${lines.length >= 10 && unverified.length === 0 ? 'text-emerald-700' : 'text-[#9B7B3C]'}`}>
-            {lines.length}/10+ ref(s){unverified.length > 0 ? ` · ${unverified.length} unverified flagged` : ''}
+          <span className={`text-xs font-medium tabular-nums ${lines.length > 0 && lines.length <= MAX_APA_REFERENCES && unverified.length === 0 ? 'text-emerald-700' : lines.length > MAX_APA_REFERENCES ? 'text-red-700' : 'text-[#6D1B2A]'}`}>
+            {lines.length}/{MAX_APA_REFERENCES} ref(s){lines.length > MAX_APA_REFERENCES ? ` · will keep top ${MAX_APA_REFERENCES}` : ''}{unverified.length > 0 ? ` · ${unverified.length} unverified` : ''}
           </span>
           <div className="flex gap-2">
             <button type="button" onClick={onClose} className="min-h-[44px] rounded-xl border border-stone-300 bg-white px-4 text-sm font-medium">
@@ -317,12 +339,28 @@ export const ReferencesModal: React.FC<{
         {status && <p className="text-xs font-medium text-emerald-700">{status}</p>}
         {error && <p className="text-xs text-red-700">{error}</p>}
         <textarea
-          rows={11}
+          rows={8}
           value={rawText}
           onChange={(e) => setRawText(e.target.value)}
-          placeholder="World Health Organization. (2023). Title of report. WHO Press."
+          placeholder="World Health Organization. (2023). *Global report on health systems*. WHO Press."
           className="w-full rounded-xl border border-stone-300 p-3 font-serif text-xs leading-relaxed focus:border-[#6D1B2A] focus:outline-none"
         />
+        {previewRefs.length > 0 && (
+          <div className="rounded-xl border border-stone-200 bg-[#FAF8F6] p-3 space-y-2">
+            <div className="text-[11px] font-semibold text-[#1D1819]">
+              Formatted APA Italics Preview ({previewRefs.length}/{MAX_APA_REFERENCES})
+            </div>
+            <div className="space-y-1.5 font-serif text-xs leading-snug text-[#1D1819]">
+              {previewRefs.map((ref, i) => (
+                <p key={i} className="pl-5 -indent-5">
+                  {parseApaReferenceSegments(ref).map((seg, si) =>
+                    seg.italics ? <em key={si}>{seg.text}</em> : <React.Fragment key={si}>{seg.text}</React.Fragment>
+                  )}
+                </p>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
     </ModalShell>
   );

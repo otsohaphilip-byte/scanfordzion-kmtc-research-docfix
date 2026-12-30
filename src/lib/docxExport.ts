@@ -27,6 +27,7 @@ import {
   getChapterHeading,
   getDeclarationStatement,
   getSubmissionStatement,
+  parseApaReferenceSegments,
   sanitizeAndOrderSections,
   sanitizeExportFileName,
   syncField,
@@ -345,7 +346,7 @@ export async function generateKmtcDocx(
                       makeRun(entry.label, {
                         bold: entry.level === 1,
                         size: fontSizeHalfPt - (entry.level === 2 ? 1 : 0),
-                        color: entry.isFigureOrTable ? tocBlueHex : '000000',
+                        color: tocBlueHex,
                       }),
                     ],
                   }),
@@ -404,7 +405,7 @@ export async function generateKmtcDocx(
                         spacing: { line: 260, after: 60 },
                         children: [
                           makeRun(`Table ${tbl.number}: `, { bold: true, color: tocBlueHex }),
-                          makeRun(tbl.title),
+                          makeRun(tbl.title, { color: tocBlueHex }),
                         ],
                       }),
                     ],
@@ -451,7 +452,7 @@ export async function generateKmtcDocx(
                         spacing: { line: 260, after: 60 },
                         children: [
                           makeRun(`Figure ${fig.figureNumber}: `, { bold: true, color: tocBlueHex }),
-                          makeRun(fig.figureCaption),
+                          makeRun(fig.figureCaption, { color: tocBlueHex }),
                         ],
                       }),
                     ],
@@ -584,15 +585,6 @@ export async function generateKmtcDocx(
 
     // Chapter 4 Dynamic Tables & Charts
     if (ch === 4 && draft.chapter4Tables.length > 0) {
-      if (draft.isIllustrativeDataMode) {
-        mainChildren.push(
-          makeSingleP(
-            'WATERMARK — ILLUSTRATIVE DRAFT DATA ONLY: Replace the simulated figures below with actual coded field data before submission.',
-            { bold: true, italics: true, color: '9B7B3C', after: 140 }
-          )
-        );
-      }
-
       for (const tbl of draft.chapter4Tables) {
         const total = tbl.rows.reduce((sum, r) => sum + (Number(r.frequency) || 0), 0) || 1;
         // Table title strictly ABOVE table
@@ -601,7 +593,7 @@ export async function generateKmtcDocx(
             spacing: { line: 240, before: 200, after: 80 },
             children: [
               makeRun(`Table ${tbl.number}: `, { bold: true, color: tocBlueHex }),
-              makeRun(`${tbl.title}${tbl.isIllustrative ? ' [Illustrative Draft]' : ''}`, { bold: true }),
+              makeRun(tbl.title, { bold: true }),
             ],
           })
         );
@@ -661,15 +653,16 @@ export async function generateKmtcDocx(
   mainChildren.push(makeChapterTitle('REFERENCES'));
   const { cleaned: cleanRefs } = cleanReferencesList(draft.references);
   if (cleanRefs.length === 0) {
-    mainChildren.push(makeSingleP('[VERIFY: Add at least 10 verifiable APA 7th edition references in alphabetical order.]'));
+    mainChildren.push(makeSingleP('[VERIFY: Add up to 10 verifiable APA 7th edition references in alphabetical order.]'));
   } else {
     for (const ref of cleanRefs) {
+      const segments = parseApaReferenceSegments(ref);
       mainChildren.push(
         new Paragraph({
           alignment: AlignmentType.LEFT,
           indent: { left: 720, hanging: 720 },
           spacing: { line: 240, after: 120 },
-          children: [makeRun(ref)],
+          children: segments.map((seg) => makeRun(seg.text, { italics: Boolean(seg.italics) })),
         })
       );
     }

@@ -45,8 +45,8 @@ export const SampleSizeModal: React.FC<SampleSizeModalProps> = ({
 
   return (
     <ModalShell
-      title="Sample Size Calculator & Lock"
-      subtitle="Locks n across Chapter 3 (3.7), Questionnaire notes, and Chapters 4–5"
+      title="Sample Size Calculator & Lock (Step 1 of 3)"
+      subtitle="Strictly n < 100 · Auto-adjusts & locks across Chapter 3, 20-item Questionnaire & Chapters 4–5"
       onClose={onClose}
       wide
       footer={
@@ -114,10 +114,10 @@ export const SampleSizeModal: React.FC<SampleSizeModalProps> = ({
         </div>
 
         <p className="text-xs text-[#655B5D]">
-          {formula === 'Yamane' && 'Yamane (1967): n = N / (1 + N × e²). Recommended when target population N < 100.'}
-          {formula === 'Fisher' && 'Fisher et al. (1998): n = Z²pq / d², with finite-population correction when N < 10,000.'}
-          {formula === 'Cochran' && 'Cochran (1977): n₀ = Z²pq / e², with finite-population modification when N is provided.'}
-          {formula === 'Manual' && 'Manual Override: lock an exact supervisor-approved sample size (e.g., n = 20) consistently across Chapter 3, Questionnaire notes, and Chapters 4–5.'}
+          {formula === 'Yamane' && 'Yamane (1967): n = N / (1 + N × e²). Auto-adjusted to stay strictly below 100 (n < 100).'}
+          {formula === 'Fisher' && 'Fisher et al. (1998): n = Z²pq / d², with finite-population correction & strict n < 100 cap.'}
+          {formula === 'Cochran' && 'Cochran (1977): n₀ = Z²pq / e², with finite-population modification & strict n < 100 cap.'}
+          {formula === 'Manual' && 'Manual Override: lock an exact supervisor-approved sample size strictly below 100 (1–99) across Chapter 3, 20-item Questionnaire, and Chapters 4–5.'}
         </p>
 
         {recommendYamane && formula !== 'Yamane' && formula !== 'Manual' && (
@@ -159,9 +159,10 @@ export const SampleSizeModal: React.FC<SampleSizeModalProps> = ({
               <input
                 type="number"
                 min={1}
+                max={99}
                 value={manualN}
                 onChange={(e) => setManualN(e.target.value)}
-                placeholder="e.g., 20"
+                placeholder="1–99 (e.g., 60)"
                 className="min-h-[44px] w-full rounded-xl border border-[#6D1B2A] bg-[#F6ECEE]/40 px-3.5 text-sm font-mono font-bold tabular-nums focus:border-[#6D1B2A] focus:outline-none"
               />
             </label>

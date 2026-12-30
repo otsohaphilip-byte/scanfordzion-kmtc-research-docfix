@@ -2,7 +2,9 @@ import React, { useState } from 'react';
 import { Upload, FileText, Loader2, CheckCircle2, CircleAlert, AlertTriangle, Sparkles, Zap } from 'lucide-react';
 import { ActiveModal, ChecklistItem, DraftDocument } from '../types/kmtc';
 import { extractLocalDraftFromText, parseUploadedFile, ParsedUploadResult } from '../lib/fileParser';
+import { analyzePartialDocument } from '../lib/generators';
 import {
+  MAX_APA_REFERENCES,
   cleanReferencesList,
   computeMissingChecklist,
   sanitizeAndOrderSections,
@@ -16,6 +18,7 @@ import { safeFetchJson } from '../lib/safeJson';
 interface UploadPanelProps {
   draft: DraftDocument;
   onImportComplete: (updater: (prev: DraftDocument) => DraftDocument) => void;
+  onAppendChapter?: (chapter: number) => void;
   onOpenModal: (modal: ActiveModal, initialTab?: string) => void;
 }
 
@@ -38,6 +41,7 @@ interface ExtractApiResponse {
 export const UploadPanel: React.FC<UploadPanelProps> = ({
   draft,
   onImportComplete,
+  onAppendChapter,
   onOpenModal,
 }) => {
   const [busy, setBusy] = useState(false);
@@ -124,9 +128,17 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
 
       const nextSections = sanitizeAndOrderSections(mergedRawSections, nextMeta.studyType);
 
-      const cleanRefs = Array.isArray(data.references) && data.references.length > 0
-        ? cleanReferencesList([...prev.references, ...data.references]).cleaned
-        : prev.references;
+      const refResult = Array.isArray(data.references) && data.references.length > 0
+        ? cleanReferencesList([...prev.references, ...data.references])
+        : { cleaned: prev.references, removedCount: 0, trimmedOverCap: 0 };
+      const cleanRefs = refResult.cleaned;
+      if (refResult.trimmedOverCap > 0) {
+        setWarning((w) =>
+          w
+            ? `${w} Trimmed ${refResult.trimmedOverCap} reference(s) to enforce the strict cap of ${MAX_APA_REFERENCES} APA references.`
+            : `Kept the ${MAX_APA_REFERENCES} most relevant references (trimmed ${refResult.trimmedOverCap} extra reference(s) over the strict cap of ${MAX_APA_REFERENCES}).`
+        );
+      }
 
       // Preserve existing Budget/Gantt unless strictly classified as Budget/Gantt
       const nextAppendices = { ...prev.appendices };
@@ -285,6 +297,7 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
   const checklist: ChecklistItem[] = computeMissingChecklist(draft);
   const resolvedCount = checklist.filter((c) => c.resolved).length;
   const pctComplete = checklist.length > 0 ? Math.round((resolvedCount / checklist.length) * 100) : 0;
+  const partialAnalysis = analyzePartialDocument(draft);
 
   return (
     <div className="space-y-5">
@@ -362,6 +375,46 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
               {aiScanning ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
               {aiScanning ? 'Polishing structure…' : 'Run Optional AI Deep Polish'}
             </button>
+          )}
+        </div>
+      )}
+
+      {/* Partial-Chapter Review & One-Click Append */}
+      {(partialAnalysis.presentChapters.length > 0 || partialAnalysis.gaps.length > 0) && (
+        <div className="space-y-3 rounded-2xl border border-[#2B6CB0]/30 bg-[#EFF6FF]/60 p-4 text-xs text-[#1E3A8A]">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-bold text-[#1D1819]">
+                Document Review &amp; Gap Report
+              </h3>
+              <p className="mt-0.5 text-[11px] text-[#1E3A8A]">
+                {partialAnalysis.summary}
+              </p>
+            </div>
+            <span className="font-mono text-[11px] font-bold text-[#2B6CB0]">
+              {partialAnalysis.questionnaireCount}/20 Qs · {partialAnalysis.referenceCount}/{MAX_APA_REFERENCES} Refs
+            </span>
+          </div>
+          {partialAnalysis.gaps.length > 0 && (
+            <ul className="list-disc pl-4 space-y-0.5 text-[11px] text-[#334155]">
+              {partialAnalysis.gaps.map((gap, i) => (
+                <li key={i}>{gap}</li>
+              ))}
+            </ul>
+          )}
+          {onAppendChapter && partialAnalysis.missingChapters.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 pt-1">
+              {partialAnalysis.missingChapters.map((ch) => (
+                <button
+                  key={ch}
+                  type="button"
+                  onClick={() => onAppendChapter(ch)}
+                  className="min-h-[36px] rounded-lg bg-[#6D1B2A] px-3 text-[11px] font-semibold text-white hover:bg-[#541420]"
+                >
+                  + Append Ch {ch}
+                </button>
+              ))}
+            </div>
           )}
         </div>
       )}

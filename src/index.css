@@ -45,6 +45,7 @@
 }
 
 .wps-sheet {
+  position: relative;
   font-family: "Times New Roman", Times, serif;
   color: #000000;
   background-color: #ffffff;
@@ -59,6 +60,22 @@
   .wps-sheet {
     min-height: 920px;
     padding: 96px 96px 96px 144px; /* Exact 1in top/right/bottom, 1.5in left at 96dpi */
+    background-image:
+      linear-gradient(to right, rgba(148, 141, 134, 0.45) 14px, transparent 14px),
+      linear-gradient(to bottom, rgba(148, 141, 134, 0.45) 14px, transparent 14px),
+      linear-gradient(to left, rgba(148, 141, 134, 0.45) 14px, transparent 14px),
+      linear-gradient(to bottom, rgba(148, 141, 134, 0.45) 14px, transparent 14px),
+      linear-gradient(to right, rgba(148, 141, 134, 0.45) 14px, transparent 14px),
+      linear-gradient(to top, rgba(148, 141, 134, 0.45) 14px, transparent 14px),
+      linear-gradient(to left, rgba(148, 141, 134, 0.45) 14px, transparent 14px),
+      linear-gradient(to top, rgba(148, 141, 134, 0.45) 14px, transparent 14px);
+    background-repeat: no-repeat;
+    background-size: 14px 1px, 1px 14px, 14px 1px, 1px 14px, 14px 1px, 1px 14px, 14px 1px, 1px 14px;
+    background-position:
+      130px 96px, 144px 82px,
+      calc(100% - 82px) 96px, calc(100% - 96px) 82px,
+      130px calc(100% - 96px), 144px calc(100% - 82px),
+      calc(100% - 82px) calc(100% - 96px), calc(100% - 96px) calc(100% - 82px);
   }
 }
 

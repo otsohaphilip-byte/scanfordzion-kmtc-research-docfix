@@ -7,7 +7,10 @@ import { ModalShell } from './ModalShell';
 interface AppendixModalProps {
   draft: DraftDocument;
   initialTab?: string;
-  onSave: (appendices: AppendicesState) => void;
+  onSave: (
+    appendices: AppendicesState,
+    locationUpdate?: { studySite: string; campus: string }
+  ) => void;
   onClose: () => void;
 }
 
@@ -24,6 +27,8 @@ export const AppendixModal: React.FC<AppendixModalProps> = ({
   const [app, setApp] = useState<AppendicesState>({ ...draft.appendices });
   const [tab, setTab] = useState<AppendixTab>(() => validTab(initialTab));
   const [croppingIndex, setCroppingIndex] = useState<number | null>(null);
+  const [locationText, setLocationText] = useState(draft.metadata.studySite);
+  const [countyCampus, setCountyCampus] = useState(draft.metadata.campus);
 
   const budgetTotal = app.budgetRows.reduce(
     (sum, r) => sum + (Number(r.unitCost) || 0) * (Number(r.quantity) || 0),
@@ -86,7 +91,10 @@ export const AppendixModal: React.FC<AppendixModalProps> = ({
           <button
             type="button"
             onClick={() => {
-              onSave(app);
+              onSave(app, {
+                studySite: locationText.trim(),
+                campus: countyCampus.trim(),
+              });
               onClose();
             }}
             className="min-h-[44px] rounded-xl bg-[#6D1B2A] px-5 text-sm font-semibold text-white hover:bg-[#541420]"
@@ -445,7 +453,12 @@ export const AppendixModal: React.FC<AppendixModalProps> = ({
                 </label>
               </div>
 
-              <StudyMapHelperBox studySite={draft.metadata.studySite} />
+              <StudyLocationPickerBox
+                locationText={locationText}
+                countyCampus={countyCampus}
+                onChangeLocation={setLocationText}
+                onChangeCountyCampus={setCountyCampus}
+              />
 
               {app.studyAreaMaps.length > 0 && (
                 <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -555,40 +568,112 @@ export const AppendixModal: React.FC<AppendixModalProps> = ({
   );
 };
 
-/* ============ OPTIONAL MAPS STATIC/EMBED SUPPORT (CLEAR FALLBACK WHEN NO KEY) ============ */
-const StudyMapHelperBox: React.FC<{ studySite: string }> = ({ studySite }) => {
-  const apiKey = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined)?.trim() || '';
-  const query = encodeURIComponent(studySite.trim() || 'Kenya');
+/* ============ SIMPLE FREE LOCATION INPUT & COUNTY / CAMPUS DROPDOWN ============ */
+const KENYA_COUNTIES: string[] = [
+  'Baringo', 'Bomet', 'Bungoma', 'Busia', 'Elgeyo-Marakwet', 'Embu', 'Garissa',
+  'Homa Bay', 'Isiolo', 'Kajiado', 'Kakamega', 'Kericho', 'Kiambu', 'Kilifi',
+  'Kirinyaga', 'Kisii', 'Kisumu', 'Kitui', 'Kwale', 'Laikipia', 'Lamu',
+  'Machakos', 'Makueni', 'Mandera', 'Marsabit', 'Meru', 'Migori', 'Mombasa',
+  "Murang'a", 'Nairobi', 'Nakuru', 'Nandi', 'Narok', 'Nyamira', 'Nyandarua',
+  'Nyeri', 'Samburu', 'Siaya', 'Taita-Taveta', 'Tana River', 'Tharaka-Nithi',
+  'Trans Nzoia', 'Turkana', 'Uasin Gishu', 'Vihiga', 'Wajir', 'West Pokot',
+];
 
-  if (!apiKey) {
-    return (
-      <div className="rounded-xl border border-[#C5A059]/45 bg-[#FBF6EB] p-3 text-xs text-[#543E14] leading-relaxed">
-        <strong>Map upload mode active:</strong> No optional Google Maps API key is configured for this deployment.
-        Take a clean screenshot of <strong>{studySite.trim() || 'your study site'}</strong> in Google Maps and upload it above — then use the built-in <strong>Crop</strong> button to frame the exact facility boundary.
-      </div>
-    );
-  }
+const KMTC_CAMPUSES: string[] = [
+  'KMTC Nairobi Campus',
+  'KMTC Kisumu Campus',
+  'KMTC Mombasa Campus',
+  'KMTC Nakuru Campus',
+  'KMTC Eldoret Campus',
+  'KMTC Kakamega Campus',
+  'KMTC Meru Campus',
+  'KMTC Nyeri Campus',
+  'KMTC Embu Campus',
+  'KMTC Machakos Campus',
+  'KMTC Thika Campus',
+  'KMTC Kitui Campus',
+  'KMTC Kisii Campus',
+  'KMTC Bungoma Campus',
+  'KMTC Busia Campus',
+  'KMTC Siaya Campus',
+  'KMTC Homa Bay Campus',
+  'KMTC Migori Campus',
+  'KMTC Kilifi Campus',
+  'KMTC Kwale Campus',
+  'KMTC Garissa Campus',
+  'KMTC Kitale Campus',
+  'KMTC Kericho Campus',
+  'KMTC Bomet Campus',
+  'KMTC Murang’a Campus',
+  'KMTC Karen Campus',
+  'KMTC Mathare Campus',
+  'KMTC Makueni Campus',
+  'KMTC Nyahururu Campus',
+  'KMTC Lodwar Campus',
+  'KMTC Kapenguria Campus',
+];
 
-  const embedUrl = `https://www.google.com/maps/embed/v1/place?key=${encodeURIComponent(apiKey)}&q=${query}`;
-  const staticUrl = `https://maps.googleapis.com/maps/api/staticmap?center=${query}&zoom=14&size=640x400&scale=2&markers=color:red%7C${query}&key=${encodeURIComponent(apiKey)}`;
+const StudyLocationPickerBox: React.FC<{
+  locationText: string;
+  countyCampus: string;
+  onChangeLocation: (value: string) => void;
+  onChangeCountyCampus: (value: string) => void;
+}> = ({ locationText, countyCampus, onChangeLocation, onChangeCountyCampus }) => {
+  const hasCustomCampus =
+    countyCampus.trim() !== '' &&
+    !KENYA_COUNTIES.some((c) => `${c} County` === countyCampus) &&
+    !KMTC_CAMPUSES.includes(countyCampus);
 
   return (
-    <div className="space-y-2 rounded-xl border border-stone-200 bg-white p-3">
+    <div className="space-y-3 rounded-xl border border-stone-200 bg-white p-3.5">
       <div className="text-xs font-semibold text-[#1D1819]">
-        Optional Live Map Preview: {studySite.trim() || 'Kenya'}
+        Study Location &amp; County / Campus
       </div>
-      <iframe
-        title="Study Area Map Embed"
-        src={embedUrl}
-        loading="lazy"
-        referrerPolicy="no-referrer-when-downgrade"
-        className="h-48 w-full rounded-lg border border-stone-200"
-      />
-      <p className="text-[11px] text-[#655B5D]">
-        For .docx export compatibility, upload a saved PNG/JPG map image above (or right-click the static map link below to save and upload it).{' '}
-        <a href={staticUrl} target="_blank" rel="noopener noreferrer" className="font-semibold text-[#6D1B2A] underline">
-          Open Static Map Image
-        </a>
+      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+        <label className="block">
+          <span className="mb-1 block text-[11px] font-semibold text-[#655B5D]">
+            Location / Facility Name
+          </span>
+          <input
+            type="text"
+            value={locationText}
+            onChange={(e) => onChangeLocation(e.target.value)}
+            placeholder="e.g., Kenyatta National Hospital, Nairobi"
+            className="min-h-[42px] w-full rounded-lg border border-stone-300 bg-[#FAF8F6] px-3 text-xs text-[#1D1819] focus:border-[#6D1B2A] focus:bg-white focus:outline-none"
+          />
+        </label>
+        <label className="block">
+          <span className="mb-1 block text-[11px] font-semibold text-[#655B5D]">
+            County / Campus
+          </span>
+          <select
+            value={countyCampus}
+            onChange={(e) => onChangeCountyCampus(e.target.value)}
+            className="min-h-[42px] w-full rounded-lg border border-stone-300 bg-[#FAF8F6] px-3 text-xs text-[#1D1819] focus:border-[#6D1B2A] focus:bg-white focus:outline-none"
+          >
+            <option value="">Select county or KMTC campus…</option>
+            {hasCustomCampus && (
+              <option value={countyCampus}>{countyCampus}</option>
+            )}
+            <optgroup label="KMTC Campuses">
+              {KMTC_CAMPUSES.map((campus) => (
+                <option key={campus} value={campus}>
+                  {campus}
+                </option>
+              ))}
+            </optgroup>
+            <optgroup label="Kenya Counties">
+              {KENYA_COUNTIES.map((county) => (
+                <option key={county} value={`${county} County`}>
+                  {county} County
+                </option>
+              ))}
+            </optgroup>
+          </select>
+        </label>
+      </div>
+      <p className="text-[11px] text-[#655B5D] leading-relaxed">
+        No external map service or API key is used. Saving updates your study site and county/campus across the document, and you can still attach any local map image using <strong>Upload Map</strong> and <strong>Crop</strong> above.
       </p>
     </div>
   );

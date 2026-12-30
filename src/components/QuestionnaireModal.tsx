@@ -24,13 +24,17 @@ export const QuestionnaireModal: React.FC<QuestionnaireModalProps> = ({
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
 
+  const totalQs = questionnaire
+    ? questionnaire.sections.reduce((acc, s) => acc + s.questions.length, 0)
+    : 0;
+
   const generateFast = () => {
     setError('');
     const built = buildFastQuestionnaire(draft, instructions);
     setQuestionnaire(built);
-    const totalQs = built.sections.reduce((acc, s) => acc + s.questions.length, 0);
+    const builtCount = built.sections.reduce((acc, s) => acc + s.questions.length, 0);
     setStatus(
-      `Generated ${built.sections.length} section(s) (${totalQs} questions) instantly from your objectives and locked sample size.`
+      `Generated EXACTLY ${builtCount} objective-aligned structured items across ${built.sections.length} sections — ready for Chapter 4 & 5.`
     );
   };
 
@@ -88,8 +92,8 @@ export const QuestionnaireModal: React.FC<QuestionnaireModalProps> = ({
 
   return (
     <ModalShell
-      title="Questionnaire Builder"
-      subtitle="Instant objective-mapped templates + optional AI polish · Word, Google Forms & Kobo CSV"
+      title="Questionnaire Builder (Step 2 of 3)"
+      subtitle="Generates EXACTLY 20 objective-aligned structured items before Chapter 4 & 5 · Word, Google Forms & Kobo CSV"
       onClose={onClose}
       wide
       footer={
@@ -140,16 +144,28 @@ export const QuestionnaireModal: React.FC<QuestionnaireModalProps> = ({
       }
     >
       <div className="space-y-4">
-        {draft.metadata.calculatedSampleN.trim() && (
-          <div className="rounded-xl border border-[#2B6CB0]/30 bg-[#EFF6FF] px-3.5 py-2.5 text-xs text-[#1E3A8A]">
-            Locked target sample size synced from Chapter 3:{' '}
-            <strong className="font-mono">n = {draft.metadata.calculatedSampleN}</strong>
-            {draft.metadata.targetPopulationN.trim() ? (
-              <> (from <span className="font-mono">N = {draft.metadata.targetPopulationN}</span>)</>
-            ) : null}{' '}
-            · {draft.metadata.sampleSizeFormula}
-          </div>
-        )}
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#2B6CB0]/30 bg-[#EFF6FF] px-3.5 py-2.5 text-xs text-[#1E3A8A]">
+          <span>
+            {draft.metadata.calculatedSampleN.trim() ? (
+              <>
+                Locked sample size: <strong className="font-mono">n = {draft.metadata.calculatedSampleN}</strong>
+                {draft.metadata.targetPopulationN.trim() ? (
+                  <> (from <span className="font-mono">N = {draft.metadata.targetPopulationN}</span>)</>
+                ) : null}{' '}
+                · {draft.metadata.sampleSizeFormula}
+              </>
+            ) : (
+              <>Step 1: Lock your Chapter 3 sample size (n &lt; 100) before generating Chapters 4 &amp; 5.</>
+            )}
+          </span>
+          <span
+            className={`shrink-0 font-mono font-bold ${
+              totalQs === 20 ? 'text-emerald-700' : 'text-[#6D1B2A]'
+            }`}
+          >
+            {totalQs} / 20 items
+          </span>
+        </div>
         <div className="space-y-2.5 rounded-2xl border border-stone-200 bg-[#FAF8F6] p-4">
           <label className="block">
             <span className="mb-1 block text-xs font-semibold text-[#1D1819]">
@@ -170,7 +186,7 @@ export const QuestionnaireModal: React.FC<QuestionnaireModalProps> = ({
               className="flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#6D1B2A] px-4 text-sm font-semibold text-white hover:bg-[#541420]"
             >
               <Zap className="h-4 w-4" />
-              {questionnaire ? 'Rebuild Fast Template' : 'Generate Fast (Instant)'}
+              {questionnaire ? 'Rebuild 20-Item Template' : 'Generate 20 Questions (Instant)'}
             </button>
             <button
               type="button"

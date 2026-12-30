@@ -25,6 +25,7 @@ import {
   getChapterHeading,
   getDeclarationStatement,
   getSubmissionStatement,
+  parseApaReferenceSegments,
   sanitizeAndOrderSections,
   sanitizeExportFileName,
   toRoman,
@@ -128,11 +129,20 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
   };
 
   const handlePrintPdf = () => {
+    const prevTitle = document.title;
+    const pdfBaseName = previewDocxName.replace(/\.docx$/i, '');
+    const runPrint = () => {
+      document.title = pdfBaseName;
+      window.print();
+      window.setTimeout(() => {
+        document.title = prevTitle;
+      }, 600);
+    };
     if (previewMode !== 'wps') {
       onTogglePreviewMode();
-      setTimeout(() => window.print(), 250);
+      window.setTimeout(runPrint, 250);
     } else {
-      window.print();
+      runPrint();
     }
   };
 
@@ -374,8 +384,8 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
 
           <div className="rounded-2xl border border-stone-200 bg-white p-4 flex items-center justify-between gap-3">
             <div>
-              <h3 className="text-sm font-bold text-[#1D1819]">APA References ({refs.length})</h3>
-              <p className="text-xs text-[#655B5D]">Single-spaced, alphabetical A–Z with hanging indent</p>
+              <h3 className="text-sm font-bold text-[#1D1819]">APA References ({refs.length}/10)</h3>
+              <p className="text-xs text-[#655B5D]">Strictly max 10 · single-spaced · A–Z · italics & hanging indent</p>
             </div>
             <button
               type="button"
@@ -495,7 +505,7 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
                   <tr key={idx} className="border-b border-dotted border-black/30">
                     <td
                       className={`py-1 ${entry.level === 2 ? 'pl-5' : 'font-bold'}`}
-                      style={{ color: entry.isFigureOrTable ? tocBlue : '#000000' }}
+                      style={{ color: tocBlue }}
                     >
                       {entry.label}
                     </td>
@@ -517,8 +527,8 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
             <div className={sheetClass}>
               <h2 className="mb-4 text-center text-[13pt] font-bold uppercase">LIST OF TABLES</h2>
               {draft.chapter4Tables.map((t) => (
-                <p key={t.id} className="mb-1.5 text-[11pt]">
-                  <strong style={{ color: tocBlue }}>Table {t.number}:</strong> {t.title}
+                <p key={t.id} className="mb-1.5 text-[11pt]" style={{ color: tocBlue }}>
+                  <strong>Table {t.number}:</strong> {t.title}
                 </p>
               ))}
               {draft.chapter4Tables.length === 0 && (
@@ -535,8 +545,8 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
               {draft.chapter4Tables
                 .filter((t) => t.chartType !== 'none')
                 .map((t) => (
-                  <p key={t.id + 'f'} className="mb-1.5 text-[11pt]">
-                    <strong style={{ color: tocBlue }}>Figure {t.figureNumber}:</strong> {t.figureCaption}
+                  <p key={t.id + 'f'} className="mb-1.5 text-[11pt]" style={{ color: tocBlue }}>
+                    <strong>Figure {t.figureNumber}:</strong> {t.figureCaption}
                   </p>
                 ))}
               {!draft.chapter4Tables.some((t) => t.chartType !== 'none') && (
@@ -636,12 +646,6 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
                       <p className={`whitespace-pre-wrap leading-[2] ${alignClass}`}>{sec.content}</p>
                     </div>
                   ))
-                )}
-
-                {ch === 4 && draft.isIllustrativeDataMode && (
-                  <div className="mb-4 rounded-md border border-[#C5A059] bg-[#FBF6EB] px-3 py-2 text-center font-sans text-[11px] font-bold italic text-[#9B7B3C]">
-                    WATERMARK — ILLUSTRATIVE DRAFT DATA ONLY (REPLACE BEFORE SUBMISSION)
-                  </div>
                 )}
 
                 {ch === 4 &&
@@ -749,7 +753,11 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
             ) : (
               <div className="space-y-2.5 leading-[1.15]">
                 {refs.map((ref, idx) => (
-                  <p key={idx} className="pl-7 -indent-7">{ref}</p>
+                  <p key={idx} className="pl-7 -indent-7">
+                    {parseApaReferenceSegments(ref).map((seg, si) =>
+                      seg.italics ? <em key={si}>{seg.text}</em> : <React.Fragment key={si}>{seg.text}</React.Fragment>
+                    )}
+                  </p>
                 ))}
               </div>
             )}
@@ -837,21 +845,107 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
             </div>
           )}
 
-          {/* Study Area Maps (bounded <= 15.2 cm) */}
+          {/* Appendix III: Participant Information Sheet */}
+          {draft.appendices.participantInfoSheet.trim() && (
+            <div className={sheetClass}>
+              <h2 className="mb-4 text-center text-[13pt] font-bold uppercase">
+                APPENDIX III: PARTICIPANT INFORMATION SHEET
+              </h2>
+              <div className={`space-y-2.5 whitespace-pre-wrap leading-[1.8] ${alignClass}`}>
+                {draft.appendices.participantInfoSheet.trim()}
+              </div>
+              <PageFooter label="App. III" />
+            </div>
+          )}
+
+          {/* Appendix IV: Informed Consent Form */}
+          {draft.appendices.consentForm.trim() && (
+            <div className={sheetClass}>
+              <h2 className="mb-4 text-center text-[13pt] font-bold uppercase">
+                APPENDIX IV: INFORMED CONSENT FORM
+              </h2>
+              <div className={`space-y-2.5 whitespace-pre-wrap leading-[1.8] ${alignClass}`}>
+                {draft.appendices.consentForm.trim()}
+              </div>
+              <PageFooter label="App. IV" />
+            </div>
+          )}
+
+          {/* Appendix: Data Collection Tool (All 20 Questionnaire Items rendered immediately) */}
+          {draft.questionnaire && draft.questionnaire.sections.length > 0 && (
+            <div className={sheetClass}>
+              <h2 className="mb-3 text-center text-[13pt] font-bold uppercase">
+                APPENDIX: DATA COLLECTION TOOL (QUESTIONNAIRE)
+              </h2>
+              <p className="mb-1 font-bold">{draft.questionnaire.title}</p>
+              {draft.metadata.calculatedSampleN.trim() && (
+                <p className="mb-2 text-[11pt] italic" style={{ color: tocBlue }}>
+                  Locked Target Sample Size: n = {draft.metadata.calculatedSampleN}
+                  {draft.metadata.targetPopulationN.trim() ? ` (from N = ${draft.metadata.targetPopulationN})` : ''}
+                  {draft.metadata.sampleSizeFormula ? ` — ${draft.metadata.sampleSizeFormula}` : ''}
+                </p>
+              )}
+              {draft.questionnaire.instructions && (
+                <p className="mb-3 text-[11pt] italic">{draft.questionnaire.instructions}</p>
+              )}
+              <div className="space-y-4 text-[11pt]">
+                {draft.questionnaire.sections.map((sec, si) => (
+                  <div key={`${sec.code}-${si}`}>
+                    <h3 className="mb-1.5 font-bold">Section {sec.code}: {sec.title}</h3>
+                    <div className="space-y-2">
+                      {sec.questions.map((q, qi) => (
+                        <div key={q.id}>
+                          <p className="font-semibold">{qi + 1}. {q.text}</p>
+                          <div className="mt-0.5 pl-4 space-y-0.5">
+                            {q.options.map((opt, oi) => (
+                              <p key={oi}>[ &nbsp; ] {opt}</p>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <PageFooter label="App. Q" />
+            </div>
+          )}
+
+          {/* Study Area Maps (bounded <= 15.2 cm, eager rendering) */}
           {draft.appendices.studyAreaMaps.map((mapImg, i) => (
-            <div key={i} className={sheetClass}>
+            <div key={`map-${i}`} className={sheetClass}>
               <h2 className="mb-4 text-center text-[13pt] font-bold uppercase">
                 APPENDIX {i === 0 ? 'V' : i + 5}: MAP OF THE STUDY AREA
               </h2>
               <img
                 src={mapImg.dataUrl}
                 alt={mapImg.fileName}
+                loading="eager"
+                decoding="sync"
                 className="mx-auto max-h-[520px] max-w-[15.2cm] w-full object-contain"
               />
               <p className="mt-2 text-center text-[11pt] italic">
                 Map of {m.studySite.trim() || 'Study Site'} ({mapImg.fileName})
               </p>
               <PageFooter label="App. V" />
+            </div>
+          ))}
+
+          {/* Approval / Authorization Letters (eager rendering) */}
+          {draft.appendices.approvalLetters.map((letter, i) => (
+            <div key={`letter-${i}`} className={sheetClass}>
+              <h2 className="mb-4 text-center text-[13pt] font-bold uppercase">
+                APPENDIX: APPROVAL / AUTHORIZATION LETTER {draft.appendices.approvalLetters.length > 1 ? i + 1 : ''}
+              </h2>
+              <img
+                src={letter.dataUrl}
+                alt={letter.fileName}
+                loading="eager"
+                decoding="sync"
+                className="mx-auto max-h-[600px] max-w-[15.2cm] w-full object-contain"
+              />
+              <p className="mt-2 text-center text-[11pt] italic">{letter.fileName}</p>
+              <PageFooter label="App. L" />
             </div>
           ))}
         </div>

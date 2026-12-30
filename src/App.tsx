@@ -48,11 +48,16 @@ import {
   createEmptyDraft,
   formatRelativeTime,
   sanitizeAndOrderSections,
+  sanitizeExportFileName,
   stripDepartmentPrefix,
   stripForeignHeadingsFromProse,
   uid,
 } from './lib/kmtcRules';
-import { applyGeneratedChapter4And5ToDraft } from './lib/generators';
+import {
+  appendMissingChapter,
+  applyGeneratedChapter4And5ToDraft,
+  buildCompleteProposalFromTitle,
+} from './lib/generators';
 import {
   clearHistory,
   clearUnpinnedDrafts,
@@ -338,35 +343,35 @@ export default function App() {
     {
       id: 'sample',
       title: 'Sample Size Calc',
-      subtitle: 'Yamane / Fisher / Cochran + Manual n',
+      subtitle: 'Yamane / Fisher / Cochran (strict n < 100)',
       icon: Calculator,
       onClick: () => setModal('sample-calc'),
     },
     {
       id: 'questionnaire',
       title: 'Questionnaire',
-      subtitle: 'Word, Google Forms & KoboToolbox',
+      subtitle: '20 objective-aligned items · Word/Kobo',
       icon: ClipboardList,
       onClick: () => setModal('questionnaire'),
     },
     {
       id: 'ch4',
       title: 'Chapter 4 Maker',
-      subtitle: '≥5 dynamic tables, charts & text',
+      subtitle: 'Tables & charts derived from 20 Qs & n',
       icon: BarChart3,
       onClick: () => setModal('chapter4'),
     },
     {
       id: 'ch5',
       title: 'Chapter 5 Maker',
-      subtitle: 'Summary, discussion, conclusion & recs',
+      subtitle: '5.1–5.5 discussion, conclusion & recs',
       icon: BookOpen,
       onClick: () => setModal('chapter5'),
     },
     {
       id: 'refs',
       title: 'References',
-      subtitle: '≥10 APA A–Z, single-spaced, hanging',
+      subtitle: 'Max 10 APA A–Z, italics & hanging',
       icon: CheckSquare,
       onClick: () => setModal('references'),
     },
@@ -765,6 +770,11 @@ export default function App() {
               updateActiveDraft(updater);
               logActivity('Uploaded & scanned file', 'saved');
             }}
+            onAppendChapter={(ch) => {
+              updateActiveDraft((prev) => appendMissingChapter(prev, ch));
+              logActivity(`Appended Chapter ${ch}`, 'generated');
+              showToast(`Appended Chapter ${ch} without overwriting existing content`);
+            }}
             onOpenModal={openModalWithTab}
           />
         )}
@@ -774,7 +784,7 @@ export default function App() {
             <div className="rounded-2xl border border-stone-200 bg-white p-5">
               <h2 className="text-lg font-bold text-[#1D1819]">Generate & Complete</h2>
               <p className="mt-1 text-xs text-[#655B5D]">
-                Build chapters, search the Medical Title Bank, clean APA references (≥10 verifiable), lock sample size (including manual override), or create ≥5 dynamic Chapter 4 tables and charts.
+                Pipeline: Sample size (n &lt; 100) → 20 objective-aligned questionnaires → Chapters 4 &amp; 5. Also supports Title-Only complete proposals and strictly max 10 APA references with italics.
               </p>
             </div>
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
@@ -839,9 +849,22 @@ export default function App() {
             onExported={(label) => logActivity(`Exported ${label}`, 'exported')}
             onOpenModal={(m) => openModalWithTab(m)}
             onPrintPdf={() => {
+              const prevTitle = document.title;
+              const pdfBaseName = sanitizeExportFileName(
+                activeDraft.fileName,
+                activeDraft.metadata.exactTitle,
+                activeDraft.metadata.studyType,
+                'docx'
+              ).replace(/\.docx$/i, '');
               setPreviewMode('wps');
               setTab('preview');
-              setTimeout(() => window.print(), 250);
+              window.setTimeout(() => {
+                document.title = pdfBaseName;
+                window.print();
+                window.setTimeout(() => {
+                  document.title = prevTitle;
+                }, 600);
+              }, 250);
             }}
           />
         )}
@@ -994,6 +1017,12 @@ export default function App() {
             });
             logActivity('Generated title-only full draft', 'generated');
             showToast('Title-only full draft generated');
+          }}
+          onInstantTitleProposal={(title) => {
+            updateActiveDraft((prev) => buildCompleteProposalFromTitle(prev, title));
+            logActivity('Generated complete proposal from title', 'generated', 'Proposal');
+            showToast('Generated Proposal: Ch 1–3, 10 APA refs & 20 questionnaires');
+            setTab('preview');
           }}
           onOpenTitleBank={() => openModalWithTab('title-bank')}
           onClose={() => setModal(null)}
@@ -1166,9 +1195,16 @@ export default function App() {
         <AppendixModal
           draft={activeDraft}
           initialTab={modalTab}
-          onSave={(appendices) => {
+          onSave={(appendices, locationUpdate) => {
             updateActiveDraft((prev) => ({
               ...prev,
+              metadata: locationUpdate
+                ? {
+                    ...prev.metadata,
+                    studySite: locationUpdate.studySite || prev.metadata.studySite,
+                    campus: locationUpdate.campus || prev.metadata.campus,
+                  }
+                : prev.metadata,
               appendices,
               updatedAt: new Date().toISOString(),
             }));

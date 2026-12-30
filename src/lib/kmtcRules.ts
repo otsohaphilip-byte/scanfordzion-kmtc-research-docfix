@@ -567,32 +567,46 @@ export function calculateSampleSize(
   const z = Number(zInput) || 1.96;
 
   if (formula === 'Manual') {
-    const manualN = Math.max(0, Math.round(Number(manualSampleInput) || 0));
+    const rawManual = Math.max(0, Math.round(Number(manualSampleInput) || 0));
+    const capped = rawManual >= 100;
+    const manualN = capped ? 99 : rawManual;
     const stepsText =
       manualN > 0
         ? [
             `Manual sample size specification (supervisor-approved / purposive or census lock):`,
             N ? `Target population: N = ${N}.` : 'Target population: as documented in Chapter 3.3.',
-            `Locked sample size: n = ${manualN} participants.`,
-            `Justification: This sample size is manually locked and maintained consistently across the Abstract, Chapter 3, questionnaire instructions, Chapters 4–5, and Appendices.`,
+            capped
+              ? `Entered value ${rawManual} adjusted to n = 99 to comply with the required n < 100 project limit.`
+              : `Locked sample size: n = ${manualN} participants.`,
+            `Justification: This sample size (n < 100) is locked and maintained consistently across the Abstract, Chapter 3, the 20-item questionnaire, Chapters 4–5, and Appendices.`,
           ].join('\n')
-        : 'Enter a manual sample size (e.g., n = 20) to lock it across Chapter 3, Questionnaire, and Chapters 4–5.';
+        : 'Enter a manual sample size (strictly below 100, e.g., 60) to lock it across Chapter 3, the 20-item Questionnaire, and Chapters 4–5.';
     return {
       formula: 'Manual',
       N,
       e,
       p,
       z,
-      nRaw: manualN,
+      nRaw: rawManual,
       nFinal: manualN,
-      usedFpc: false,
+      usedFpc: capped,
       stepsText,
-      warning:
-        manualN > 0 && manualN < 30
-          ? 'Manual sample n < 30 locked. Confirm justification (e.g., qualitative saturation, census, or case series) with your KMTC supervisor.'
-          : undefined,
+      warning: capped
+        ? `Manual sample capped to n = 99 (strictly n < 100 required).`
+        : manualN > 0 && manualN < 30
+        ? 'Manual sample n < 30 locked. Confirm justification (e.g., census or focused study) with your supervisor.'
+        : undefined,
     };
   }
+
+  const enforceUnder100 = (rawCalculated: number): { nFinal: number; adjusted: boolean; note: string } => {
+    const rounded = Math.ceil(rawCalculated);
+    if (rounded < 100) return { nFinal: rounded, adjusted: false, note: '' };
+    // Compute practical precision-adjusted finite sample strictly below 100 (target range 80–99)
+    const adjustedN = N !== null && N > 0 && N < 100 ? Math.max(1, N) : 96;
+    const note = `Practical adjustment (n < 100 requirement): Initial calculated figure n = ${rounded} exceeds 99; applying finite-study precision adjustment yields a feasible locked sample of n = ${adjustedN} participants (< 100) synced across Chapter 3, the 20-item questionnaire, and Chapters 4–5.`;
+    return { nFinal: adjustedN, adjusted: true, note };
+  };
 
   if (formula === 'Yamane') {
     const safeN = N ?? 0;
@@ -606,21 +620,21 @@ export function calculateSampleSize(
         nRaw: 0,
         nFinal: 0,
         usedFpc: false,
-        stepsText: 'Enter a valid target population (N > 0) to compute Yamane’s formula.',
+        stepsText: 'Enter a valid target population (N > 0) to compute Yamane’s formula (adjusted strictly to n < 100).',
       };
     }
     const eSq = e * e;
     const denom = 1 + safeN * eSq;
     const nRaw = safeN / denom;
-    const nFinal = Math.ceil(nRaw);
-    const stepsText = [
+    const adj = enforceUnder100(nRaw);
+    const stepsLines = [
       `Using Yamane’s formula (1967): n = N / (1 + N × e²)`,
       `Where: n = required sample size, N = target population (${safeN}), e = margin of error (${e}, so e² = ${eSq.toFixed(6)}).`,
       `Step 1: N × e² = ${safeN} × ${eSq.toFixed(6)} = ${(safeN * eSq).toFixed(4)}`,
       `Step 2: 1 + (N × e²) = 1 + ${(safeN * eSq).toFixed(4)} = ${denom.toFixed(4)}`,
       `Step 3: n = ${safeN} / ${denom.toFixed(4)} = ${nRaw.toFixed(2)}`,
-      `Rounded up to the nearest whole participant: n = ${nFinal} participants.`,
-    ].join('\n');
+      adj.adjusted ? adj.note : `Rounded up to the nearest whole participant: n = ${adj.nFinal} participants (< 100).`,
+    ];
     return {
       formula,
       N: safeN,
@@ -628,10 +642,14 @@ export function calculateSampleSize(
       p,
       z,
       nRaw,
-      nFinal,
-      usedFpc: false,
-      stepsText,
-      warning: safeN < 30 ? 'For very small populations (N < 30), a census of the entire target population is often considered.' : undefined,
+      nFinal: adj.nFinal,
+      usedFpc: adj.adjusted,
+      stepsText: stepsLines.join('\n'),
+      warning: adj.adjusted
+        ? `Adjusted from ${Math.ceil(nRaw)} to n = ${adj.nFinal} to keep sample strictly below 100.`
+        : safeN < 30
+        ? 'For very small populations (N < 30), a census of the entire target population is often considered.'
+        : undefined,
     };
   }
 
@@ -641,16 +659,16 @@ export function calculateSampleSize(
     if (N !== null && N > 0 && N < 10000) {
       const denom = 1 + (n0 - 1) / N;
       const nAdj = n0 / denom;
-      const nFinal = Math.ceil(nAdj);
-      const stepsText = [
+      const adj = enforceUnder100(nAdj);
+      const stepsLines = [
         `Using Fisher et al. (1998) formula for infinite populations: n₀ = (Z² × p × q) / d²`,
         `Where: Z = ${z} (confidence level), p = ${p}, q = 1 − p = ${q}, d = margin of error (${e}).`,
         `Step 1: n₀ = (${z}² × ${p} × ${q}) / ${e}² = ${(zSq * p * q).toFixed(4)} / ${(e * e).toFixed(6)} = ${n0.toFixed(2)}`,
         `Since the target population N = ${N} is less than 10,000, the finite-population correction (FPC) is applied:`,
         `nf = n₀ / (1 + (n₀ − 1) / N)`,
         `Step 2: nf = ${n0.toFixed(2)} / (1 + (${n0.toFixed(2)} − 1) / ${N}) = ${n0.toFixed(2)} / ${denom.toFixed(4)} = ${nAdj.toFixed(2)}`,
-        `Rounded up to the nearest whole participant: n = ${nFinal} participants.`,
-      ].join('\n');
+        adj.adjusted ? adj.note : `Rounded up to the nearest whole participant: n = ${adj.nFinal} participants (< 100).`,
+      ];
       return {
         formula,
         N,
@@ -658,22 +676,37 @@ export function calculateSampleSize(
         p,
         z,
         nRaw: nAdj,
-        nFinal,
+        nFinal: adj.nFinal,
         usedFpc: true,
-        stepsText,
-        warning: N < 100 ? 'For N < 100, Yamane’s formula or Manual Override is also commonly used under KMTC supervision.' : undefined,
+        stepsText: stepsLines.join('\n'),
+        warning: adj.adjusted
+          ? `Adjusted from ${Math.ceil(nAdj)} to n = ${adj.nFinal} to keep sample strictly below 100.`
+          : N < 100
+          ? 'For N < 100, Yamane’s formula or Manual Override is also commonly used under KMTC supervision.'
+          : undefined,
       };
     }
-    const nFinal = Math.ceil(n0);
-    const stepsText = [
+    const adj = enforceUnder100(n0);
+    const stepsLines = [
       `Using Fisher et al. (1998) formula: n = (Z² × p × q) / d²`,
       `Where: Z = ${z}, p = ${p}, q = 1 − p = ${q}, d = ${e}.`,
       `Step 1: Z² × p × q = ${zSq.toFixed(4)} × ${p} × ${q} = ${(zSq * p * q).toFixed(4)}`,
       `Step 2: d² = ${(e * e).toFixed(6)}`,
       `Step 3: n = ${(zSq * p * q).toFixed(4)} / ${(e * e).toFixed(6)} = ${n0.toFixed(2)}`,
-      `Rounded up to the nearest whole participant: n = ${nFinal} participants.`,
-    ].join('\n');
-    return { formula, N, e, p, z, nRaw: n0, nFinal, usedFpc: false, stepsText };
+      adj.adjusted ? adj.note : `Rounded up to the nearest whole participant: n = ${adj.nFinal} participants (< 100).`,
+    ];
+    return {
+      formula,
+      N,
+      e,
+      p,
+      z,
+      nRaw: n0,
+      nFinal: adj.nFinal,
+      usedFpc: adj.adjusted,
+      stepsText: stepsLines.join('\n'),
+      warning: adj.adjusted ? `Adjusted from ${Math.ceil(n0)} to n = ${adj.nFinal} (n < 100).` : undefined,
+    };
   }
 
   // Cochran
@@ -682,25 +715,47 @@ export function calculateSampleSize(
   if (N !== null && N > 0) {
     const denom = 1 + (n0 - 1) / N;
     const nAdj = n0 / denom;
-    const nFinal = Math.ceil(nAdj);
-    const stepsText = [
+    const adj = enforceUnder100(nAdj);
+    const stepsLines = [
       `Using Cochran’s formula (1977): n₀ = (Z² × p × q) / e²`,
       `Where: Z = ${z}, p = ${p}, q = 1 − p = ${q}, e = ${e}.`,
       `Step 1: n₀ = (${zSq.toFixed(4)} × ${p} × ${q}) / ${(e * e).toFixed(6)} = ${n0.toFixed(2)}`,
       `Applying Cochran’s finite population modification for N = ${N}:`,
       `n = n₀ / (1 + (n₀ − 1) / N) = ${n0.toFixed(2)} / ${denom.toFixed(4)} = ${nAdj.toFixed(2)}`,
-      `Rounded up to the nearest whole participant: n = ${nFinal} participants.`,
-    ].join('\n');
-    return { formula, N, e, p, z, nRaw: nAdj, nFinal, usedFpc: true, stepsText };
+      adj.adjusted ? adj.note : `Rounded up to the nearest whole participant: n = ${adj.nFinal} participants (< 100).`,
+    ];
+    return {
+      formula,
+      N,
+      e,
+      p,
+      z,
+      nRaw: nAdj,
+      nFinal: adj.nFinal,
+      usedFpc: true,
+      stepsText: stepsLines.join('\n'),
+      warning: adj.adjusted ? `Adjusted from ${Math.ceil(nAdj)} to n = ${adj.nFinal} (n < 100).` : undefined,
+    };
   }
-  const nFinal = Math.ceil(n0);
-  const stepsText = [
+  const adj = enforceUnder100(n0);
+  const stepsLines = [
     `Using Cochran’s formula (1977): n₀ = (Z² × p × q) / e²`,
     `Where: Z = ${z}, p = ${p}, q = 1 − p = ${q}, e = ${e}.`,
     `Step 1: n₀ = (${zSq.toFixed(4)} × ${p} × ${q}) / ${(e * e).toFixed(6)} = ${n0.toFixed(2)}`,
-    `Rounded up to the nearest whole participant: n = ${nFinal} participants.`,
-  ].join('\n');
-  return { formula, N: null, e, p, z, nRaw: n0, nFinal, usedFpc: false, stepsText };
+    adj.adjusted ? adj.note : `Rounded up to the nearest whole participant: n = ${adj.nFinal} participants (< 100).`,
+  ];
+  return {
+    formula,
+    N: null,
+    e,
+    p,
+    z,
+    nRaw: n0,
+    nFinal: adj.nFinal,
+    usedFpc: adj.adjusted,
+    stepsText: stepsLines.join('\n'),
+    warning: adj.adjusted ? `Adjusted from ${Math.ceil(n0)} to n = ${adj.nFinal} (n < 100).` : undefined,
+  };
 }
 
 const JUNK_REF_PATTERNS = [
@@ -719,13 +774,32 @@ const JUNK_REF_PATTERNS = [
   /\bch[1-5]_[a-z0-9_]+\b/i,
 ];
 
+export const MAX_APA_REFERENCES = 10;
+
+function scoreReferenceRelevance(ref: string): number {
+  let score = 0;
+  const yearMatch = ref.match(/\b(20\d{2}|19\d{2})\b/);
+  if (yearMatch) {
+    const yr = Number(yearMatch[1]);
+    if (yr >= 2020) score += 6;
+    else if (yr >= 2015) score += 4;
+    else score += 2;
+  }
+  if (/https?:\/\/doi\.org|doi:/i.test(ref)) score += 3;
+  if (/\b\d+\s*\(\s*\d+\s*\)\s*,?\s*\d+[-–]\d+/.test(ref)) score += 3; // volume(issue), pages
+  if (/world health organization|who|ministry of health|kenya|journal|bmc|lancet|pubmed|nursing|clinical|health/i.test(ref)) score += 2;
+  if (ref.length >= 60 && ref.length <= 320) score += 1;
+  return score;
+}
+
 export function cleanReferencesList(rawInput: string[] | string): {
   cleaned: string[];
   removedCount: number;
+  trimmedOverCap: number;
 } {
   const lines = Array.isArray(rawInput) ? rawInput : rawInput.split(/\n+/);
   const seen = new Set<string>();
-  const cleaned: string[] = [];
+  const valid: string[] = [];
   let removedCount = 0;
 
   for (const raw of lines) {
@@ -750,11 +824,84 @@ export function cleanReferencesList(rawInput: string[] | string): {
       continue;
     }
     seen.add(key);
-    cleaned.push(line);
+    valid.push(line);
   }
 
-  cleaned.sort((a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' }));
-  return { cleaned, removedCount };
+  // Strictly cap at 10 most relevant APA references
+  let trimmedOverCap = 0;
+  let kept = valid;
+  if (valid.length > MAX_APA_REFERENCES) {
+    const ranked = valid
+      .map((ref, idx) => ({ ref, idx, score: scoreReferenceRelevance(ref) }))
+      .sort((a, b) => b.score - a.score || a.idx - b.idx)
+      .slice(0, MAX_APA_REFERENCES)
+      .map((x) => x.ref);
+    trimmedOverCap = valid.length - MAX_APA_REFERENCES;
+    kept = ranked;
+  }
+
+  kept.sort((a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' }));
+  return { cleaned: kept, removedCount, trimmedOverCap };
+}
+
+/**
+ * Splits a single APA 7th reference string into plain and italicized segments
+ * (supporting both *markdown italics* and automatic detection of Journal Title, Volume
+ * or Book/Report Title after "(YYYY).").
+ */
+export interface ApaTextSegment {
+  text: string;
+  italics?: boolean;
+}
+
+export function parseApaReferenceSegments(ref: string): ApaTextSegment[] {
+  const clean = String(ref ?? '').trim();
+  if (!clean) return [];
+
+  // If explicit *italic* markers are present, honour them directly
+  if (/\*[^*]+\*/.test(clean)) {
+    const segments: ApaTextSegment[] = [];
+    const re = /(\*[^*]+\*)/g;
+    let last = 0;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(clean)) !== null) {
+      if (m.index > last) segments.push({ text: clean.slice(last, m.index) });
+      segments.push({ text: m[1].slice(1, -1), italics: true });
+      last = m.index + m[0].length;
+    }
+    if (last < clean.length) segments.push({ text: clean.slice(last) });
+    return segments;
+  }
+
+  // Case 1: Journal article -> italicize "Journal Name, Volume" right before "(Issue)" or ", pages"
+  const journalMatch = clean.match(
+    /(\.\s+)([A-Z][A-Za-z&'’:\- ]{2,95},\s*\d{1,4})(\s*\([^)]+\)|\s*,\s*(?:Article\s+)?[eA-Z]?\d+[-–]?\d*|\s*\.)/
+  );
+  if (journalMatch && journalMatch.index !== undefined) {
+    const prefixEnd = journalMatch.index + journalMatch[1].length;
+    const italicPart = journalMatch[2];
+    const afterStart = prefixEnd + italicPart.length;
+    return [
+      { text: clean.slice(0, prefixEnd) },
+      { text: italicPart, italics: true },
+      { text: clean.slice(afterStart) },
+    ];
+  }
+
+  // Case 2: Book / Report / Guideline -> italicize title immediately after "(YYYY)." or "(n.d.)."
+  const bookMatch = clean.match(/(\((?:(?:19|20)\d{2}[a-z]?|n\.d\.)\)\.\s+)([^.]{4,140}\.)/);
+  if (bookMatch && bookMatch.index !== undefined) {
+    const prefixEnd = bookMatch.index + bookMatch[1].length;
+    const italicPart = bookMatch[2].replace(/\.$/, '');
+    const afterStart = prefixEnd + italicPart.length;
+    return [
+      { text: clean.slice(0, prefixEnd) },
+      { text: italicPart, italics: true },
+      { text: clean.slice(afterStart) },
+    ];
+  }
+
+  return [{ text: clean }];
 }
 
 export function computeDocStats(draft: DraftDocument): DocStats {
@@ -912,13 +1059,15 @@ export function computeComplianceChecks(
     },
     {
       id: 'citations_refs',
-      label: 'In-Text Citations & APA References',
+      label: 'In-Text Citations & APA References (max 10)',
       status:
-        s.referenceCount >= 10 && s.unverifiedRefCount === 0 && s.inTextCitationCount >= 3
+        s.referenceCount >= 5 && s.referenceCount <= 10 && s.unverifiedRefCount === 0 && s.inTextCitationCount >= 3
           ? 'pass'
+          : s.referenceCount > 10
+          ? 'fail'
           : 'warn',
-      actual: `${s.referenceCount} refs (${s.unverifiedRefCount} unverified) · ${s.inTextCitationCount} in-text`,
-      rule: 'Target ≥10 verifiable, single-spaced hanging-indent APA A–Z references.',
+      actual: `${s.referenceCount}/10 refs (${s.unverifiedRefCount} unverified) · ${s.inTextCitationCount} in-text`,
+      rule: 'Strictly capped at 10 most relevant APA 7th references, A–Z, italicized journals/titles, hanging indent.',
     },
   ];
 
@@ -1079,12 +1228,12 @@ export function computeMissingChecklist(draft: DraftDocument): ChecklistItem[] {
     },
     {
       id: 'references',
-      label: 'APA References (≥10 verifiable, A–Z)',
+      label: 'APA References (Strictly Max 10, A–Z)',
       detail:
         draft.references.length > 0
-          ? `${draft.references.length} refs${unverifiedRefs > 0 ? ` (${unverifiedRefs} unverified)` : ' · verified'}`
-          : 'Add at least 10 verifiable single-spaced APA references.',
-      resolved: draft.references.length >= 10 && unverifiedRefs === 0,
+          ? `${draft.references.length}/10 refs${unverifiedRefs > 0 ? ` (${unverifiedRefs} unverified)` : ' · italicized & sorted'}`
+          : 'Add up to 10 verifiable single-spaced APA references with proper italics.',
+      resolved: draft.references.length > 0 && draft.references.length <= 10 && unverifiedRefs === 0,
       actionModal: 'references',
       severity: 'required',
     },

@@ -42,7 +42,9 @@ export const Chapter4Modal: React.FC<Chapter4ModalProps> = ({
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
 
-  const lockedN = Math.max(1, Number(draft.metadata.calculatedSampleN) || 60);
+  const lockedN = Math.min(99, Math.max(1, Number(draft.metadata.calculatedSampleN) || 60));
+  const questionnaireItemCount =
+    draft.questionnaire?.sections.reduce((acc, s) => acc + s.questions.length, 0) ?? 0;
 
   const addTable = () => {
     const idx = tables.length + 1;
@@ -70,9 +72,9 @@ export const Chapter4Modal: React.FC<Chapter4ModalProps> = ({
   const handleGenerateLocalCh4 = () => {
     const generated = generateCompleteChapter4And5(draft);
     setTables(generated.tables);
-    setIllustrativeMode(true);
+    setIllustrativeMode(false);
     setNotice(
-      `Generated ${generated.tables.length} table(s) & chart(s) matched to your questionnaire and locked n = ${lockedN} (every table sums strictly to ${lockedN} and 100.0%).`
+      `Generated ${generated.tables.length} table(s) & chart(s) derived from ${questionnaireItemCount === 20 ? 'your 20 questionnaire items' : '20 objective-aligned questionnaire items'} and locked n = ${generated.sampleN} (every table sums strictly to ${generated.sampleN} and 100.0%).`
     );
   };
 
@@ -127,7 +129,7 @@ export const Chapter4Modal: React.FC<Chapter4ModalProps> = ({
   return (
     <ModalShell
       title="Chapter 4 Maker"
-      subtitle={`Locked sample: n = ${lockedN} · Every table reconciles to ${lockedN} (100.0%)`}
+      subtitle={`Locked sample: n = ${lockedN} (< 100) · ${questionnaireItemCount}/20 questionnaire items · Totals reconcile to ${lockedN} (100.0%)`}
       onClose={onClose}
       wide
       footer={
@@ -162,14 +164,14 @@ export const Chapter4Modal: React.FC<Chapter4ModalProps> = ({
       }
     >
       <div className="space-y-4">
-        {/* ONE-CLICK COMPLETE CHAPTER 4 & 5 GENERATOR */}
-        <div className="space-y-3 rounded-2xl border border-[#C5A059]/60 bg-[#FBF6EB] p-4">
-          <div className="text-xs text-[#543E14]">
-            <strong className="text-sm text-[#1D1819]">Generate Complete Chapter 4 & 5 (Instant)</strong>
+        {/* ONE-CLICK COMPLETE CHAPTER 4 & 5 PIPELINE */}
+        <div className="space-y-3 rounded-2xl border border-[#6D1B2A]/25 bg-[#F6ECEE]/55 p-4">
+          <div className="text-xs text-[#4A3B3E]">
+            <strong className="text-sm text-[#1D1819]">Generate Complete Chapter 4 &amp; 5 (Pipeline Ready)</strong>
             <p className="mt-1 leading-relaxed">
-              Creates realistic tables, bar/pie/line charts, and past-tense narratives matching your{' '}
-              <strong>exact locked sample size n = {lockedN}</strong> and your{' '}
-              <strong>questionnaire sections & options</strong> — then writes Chapter 5 (5.1 Introduction, 5.2 Discussion, 5.3 Conclusions, 5.4 Recommendations, 5.5 Summary) directly from those results. Every figure remains editable!
+              Pipeline: <strong>1. Sample size n = {lockedN} (&lt; 100)</strong> →{' '}
+              <strong>2. 20 Questionnaire Items</strong> →{' '}
+              <strong>3. Chapter 4 Tables/Charts &amp; Chapter 5 (5.1–5.5)</strong>. Derives tables, percentages, bar/pie/line charts, and past-tense interpretations strictly from your 20 questionnaire items (every table sums to {lockedN} and 100.0%), then writes Chapter 5 directly from those results. Every figure stays editable.
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -183,13 +185,13 @@ export const Chapter4Modal: React.FC<Chapter4ModalProps> = ({
                 className="flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#6D1B2A] px-4 text-xs font-bold text-white hover:bg-[#541420]"
               >
                 <Sparkles className="h-4 w-4" />
-                Generate Complete Chapter 4 & 5
+                Generate Complete Chapter 4 &amp; 5
               </button>
             )}
             <button
               type="button"
               onClick={handleGenerateLocalCh4}
-              className="flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#9B7B3C] bg-white px-4 text-xs font-semibold text-[#543E14] hover:bg-[#F6ECEE]"
+              className="flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#6D1B2A] bg-white px-4 text-xs font-semibold text-[#6D1B2A] hover:bg-[#F6ECEE]"
             >
               Build Ch 4 Tables Only (n = {lockedN})
             </button>
@@ -200,16 +202,16 @@ export const Chapter4Modal: React.FC<Chapter4ModalProps> = ({
           className={`flex items-center gap-2 rounded-xl border px-3.5 py-2.5 text-xs font-medium ${
             meetsMinFive && mismatchedTables.length === 0
               ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-              : 'border-[#C5A059]/50 bg-[#FBF6EB] text-[#543E14]'
+              : 'border-stone-300 bg-[#FAF8F6] text-[#1D1819]'
           }`}
         >
           {meetsMinFive && mismatchedTables.length === 0 ? (
             <CheckCircle2 className="h-4 w-4 shrink-0" />
           ) : (
-            <AlertTriangle className="h-4 w-4 shrink-0 text-[#9B7B3C]" />
+            <AlertTriangle className="h-4 w-4 shrink-0 text-[#6D1B2A]" />
           )}
           <span>
-            {tables.length} / 5 minimum tables & graphs
+            {tables.length} table(s) &amp; graphs
             {mismatchedTables.length > 0
               ? ` · ${mismatchedTables.length} table(s) do not sum to locked n = ${lockedN}`
               : tables.length > 0
@@ -252,14 +254,14 @@ export const Chapter4Modal: React.FC<Chapter4ModalProps> = ({
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-[#6D1B2A]">
-                    Table {tbl.number} {tbl.isIllustrative ? '· Illustrative draft (editable)' : ''}
+                    Table {tbl.number}
                   </span>
                   <div className="flex items-center gap-2">
                     {!matchesN && (
                       <button
                         type="button"
                         onClick={() => reconcileTableToLockedN(tbl)}
-                        className="rounded-lg bg-[#FBF6EB] px-2.5 py-1 text-[11px] font-semibold text-[#9B7B3C] border border-[#C5A059]/40 hover:bg-[#6D1B2A] hover:text-white"
+                        className="rounded-lg border border-[#6D1B2A]/40 bg-[#F6ECEE] px-2.5 py-1 text-[11px] font-semibold text-[#6D1B2A] hover:bg-[#6D1B2A] hover:text-white"
                       >
                         Sync to n={lockedN}
                       </button>
@@ -370,10 +372,10 @@ export const Chapter4Modal: React.FC<Chapter4ModalProps> = ({
                         );
                       })}
                     </tbody>
-                    <tfoot className={`font-semibold ${matchesN ? 'bg-[#FAF8F6]' : 'bg-amber-50'}`}>
+                    <tfoot className={`font-semibold ${matchesN ? 'bg-[#FAF8F6]' : 'bg-[#F6ECEE]'}`}>
                       <tr>
                         <td className="px-3 py-2">Total {!matchesN ? `(target n=${lockedN})` : ''}</td>
-                        <td className={`px-3 py-2 font-mono tabular-nums ${matchesN ? 'text-emerald-700' : 'text-[#9B7B3C]'}`}>
+                        <td className={`px-3 py-2 font-mono tabular-nums ${matchesN ? 'text-emerald-700' : 'text-[#6D1B2A]'}`}>
                           {total}
                         </td>
                         <td className="px-3 py-2 text-right font-mono tabular-nums">

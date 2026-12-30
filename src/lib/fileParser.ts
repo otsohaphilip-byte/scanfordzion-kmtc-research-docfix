@@ -493,11 +493,42 @@ export function extractLocalDraftFromText(rawText: string, fileName: string): Lo
     matchOne(/(?:admission|registration|reg\.?\s*(?:no|number)|college\s*no\.?|index\s*no\.?)\s*[:\-]?\s*([A-Z]{1,6}\/[A-Z0-9\-\/]{4,26})/i) ||
     matchOne(/\b([DH]\/[A-Z]{2,6}\/\d{4,6}\/\d{2,4})\b/i);
 
+  // Preserve full award/programme from cover statements OR authorization letters (NEVER default to Clinical Medicine!)
+  const awardLevel = matchOne(
+    /(?:award\s+of|pursuing\s+a?n?|studying\s+a?n?|enrolled\s+(?:in|for)\s+a?n?)\s*(Higher Diploma|Diploma|Certificate|Bachelor(?:'s)?)/i
+  );
+  const programmeFullName =
+    matchOne(
+      /(?:award\s+of|pursuing\s+a?n?|enrolled\s+(?:in|for)\s+a?n?|student\s+of|taking)\s*(?:Higher Diploma|Diploma|Certificate|Bachelor(?:'s)?)\s+(?:in|of)\s+([A-Za-z &,\-()]{3,95}?)(?:\.|,|\n|at\s+KMTC|who\s+is)/i
+    ) ||
+    matchOne(
+      /\b(Kenya\s+Registered\s+Community\s+Health\s+Nursing|Kenya\s+Registered\s+[A-Za-z ]+Nursing|Clinical\s+Medicine\s+and\s+Surgery|Medical\s+Laboratory\s+Sciences|Orthopaedic\s+and\s+Trauma\s+Medicine|Nutrition\s+and\s+Dietetics|Community\s+Health\s+and\s+Development|Health\s+Records\s+and\s+Information(?:\s+Technology)?|Medical\s+Imaging\s+Sciences|Public\s+Health|Dental\s+Technology|Occupational\s+Therapy|Physiotherapy|Optometry|Pharmacy)\b/i
+    ) ||
+    matchOne(/(?:programme|course)\s*[:\-]\s*([A-Za-z &,\-()]{4,95})/i);
+
   // Strip duplicate "Department of" so we never produce "Department of Department of ..."
   const rawDept =
     matchOne(/department\s+of\s+([A-Za-z &,\-()]{3,70}?)(?:\n|\.|,|submitted|campus|in\s+partial)/i) ||
     matchOne(/faculty\s+of\s+([A-Za-z &,\-()]{3,70}?)(?:\n|\.|,)/i);
-  const department = stripDepartmentPrefix(rawDept);
+  let department = stripDepartmentPrefix(rawDept);
+
+  // Only infer department from an EXPLICITLY extracted programme name (never guess otherwise!)
+  if (!department && programmeFullName) {
+    const pLow = programmeFullName.toLowerCase();
+    if (/nursing|midwifery|krchn/i.test(pLow)) department = 'Nursing';
+    else if (/clinical medicine/i.test(pLow)) department = 'Clinical Medicine';
+    else if (/medical laboratory/i.test(pLow)) department = 'Medical Laboratory Sciences';
+    else if (/pharmacy/i.test(pLow)) department = 'Pharmacy';
+    else if (/orthopaedic/i.test(pLow)) department = 'Orthopaedic and Trauma Medicine';
+    else if (/nutrition|dietetics/i.test(pLow)) department = 'Nutrition and Dietetics';
+    else if (/public health/i.test(pLow)) department = 'Public Health';
+    else if (/health records/i.test(pLow)) department = 'Health Records and Information';
+    else if (/imaging/i.test(pLow)) department = 'Medical Imaging Sciences';
+    else if (/dental/i.test(pLow)) department = 'Dental Technology';
+    else if (/physiotherapy/i.test(pLow)) department = 'Physiotherapy';
+    else if (/occupational therapy/i.test(pLow)) department = 'Occupational Therapy';
+    else if (/optometry/i.test(pLow)) department = 'Optometry';
+  }
 
   const studentName =
     matchOne(/(?:name(?:\s+of\s+(?:the\s+)?(?:student|candidate|researcher))?|prepared\s+by|submitted\s+by|by)\s*[:\-]\s*([A-Za-z][A-Za-z .'\-]{3,55})/i) ||
@@ -506,12 +537,6 @@ export function extractLocalDraftFromText(rawText: string, fileName: string): Lo
   const campus =
     matchOne(/KMTC\s+([A-Za-z'’\- ]{3,30})\s+Campus/i) ||
     matchOne(/([A-Za-z'’\- ]{3,25}\s+Campus)\b/i);
-
-  // Preserve full award/programme from cover statements OR authorization letters
-  const awardLevel = matchOne(/(?:award\s+of|pursuing\s+a?)\s*(Higher Diploma|Diploma|Certificate)/i);
-  const programmeFullName =
-    matchOne(/(?:award\s+of|pursuing\s+a?)\s*(?:Higher Diploma|Diploma|Certificate)\s+in\s+([A-Za-z &,\-()]{3,90}?)(?:\.|,|\n|at\s+KMTC)/i) ||
-    matchOne(/\b((?:Kenya\s+Registered\s+[A-Za-z ]+Nursing|Clinical\s+Medicine\s+and\s+Surgery|Medical\s+Laboratory\s+Sciences|Orthopaedic\s+and\s+Trauma\s+Medicine|Nutrition\s+and\s+Dietetics|Public\s+Health|Pharmacy))\b/i);
 
   const studySite =
     matchOne(/(?:conducted\s+at|carried\s+out\s+at|study\s+site\s*[:\-]?|data\s+collection\s+at)\s*([A-Za-z0-9 &,'’\-]{4,75}?)(?:\.|,|\n|in\s+\d{4})/i) ||
@@ -692,7 +717,7 @@ export function extractLocalDraftFromText(rawText: string, fileName: string): Lo
   if (!admissionNumber) detectedIssues.push('Admission / Registration Number missing.');
   if (!studySite) detectedIssues.push('Study Site / Facility missing.');
   if (references.length > 0 && references.length < 10) {
-    detectedIssues.push(`Only ${references.length} reference(s) detected (KMTC target ≥10).`);
+    detectedIssues.push(`${references.length}/10 APA reference(s) detected (strictly max 10 allowed).`);
   }
 
   const wc = text ? text.split(/\s+/).filter(Boolean).length : 0;
