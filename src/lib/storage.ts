@@ -18,7 +18,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
 
 export function loadDrafts(): DraftDocument[] {
   const raw = safeStorageGet(DRAFTS_KEY);
-  const parsed = safeJsonParse<unknown>(raw, []);
+  const parsed = safeJsonParse<unknown>(raw, [], `storage.loadDrafts(localStorage:${DRAFTS_KEY})`);
   if (!Array.isArray(parsed)) return [];
   return parsed.filter(
     (d): d is DraftDocument =>
@@ -44,7 +44,7 @@ export function saveActiveDraftId(id: string): void {
 
 export function loadSettings(): AppSettings {
   const raw = safeStorageGet(SETTINGS_KEY);
-  const parsed = safeJsonParse<Partial<AppSettings>>(raw, {});
+  const parsed = safeJsonParse<Partial<AppSettings>>(raw, {}, `storage.loadSettings(localStorage:${SETTINGS_KEY})`);
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     return { ...DEFAULT_SETTINGS };
   }
@@ -61,7 +61,7 @@ export function saveSettings(settings: AppSettings): void {
 
 export function loadHistory(): HistoryLogEntry[] {
   const raw = safeStorageGet(HISTORY_KEY);
-  const parsed = safeJsonParse<unknown>(raw, []);
+  const parsed = safeJsonParse<unknown>(raw, [], `storage.loadHistory(localStorage:${HISTORY_KEY})`);
   return Array.isArray(parsed) ? (parsed as HistoryLogEntry[]) : [];
 }
 

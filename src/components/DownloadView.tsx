@@ -11,6 +11,7 @@ interface DownloadViewProps {
   onToggleTocNumbers: () => void;
   onExported: (fileName: string) => void;
   onOpenModal: (m: ActiveModal) => void;
+  onPrintPdf?: () => void;
 }
 
 export const DownloadView: React.FC<DownloadViewProps> = ({
@@ -19,6 +20,7 @@ export const DownloadView: React.FC<DownloadViewProps> = ({
   onToggleTocNumbers,
   onExported,
   onOpenModal,
+  onPrintPdf,
 }) => {
   const [exporting, setExporting] = useState(false);
   const [doneMsg, setDoneMsg] = useState('');
@@ -186,7 +188,7 @@ export const DownloadView: React.FC<DownloadViewProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => window.print()}
+            onClick={() => (onPrintPdf ? onPrintPdf() : window.print())}
             className="flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[#C5A059] bg-[#FBF6EB] px-4 text-xs font-semibold text-[#543E14]"
           >
             <Printer className="h-4 w-4" />

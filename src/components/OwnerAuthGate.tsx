@@ -80,7 +80,7 @@ export const OwnerAuthGate: React.FC<OwnerAuthGateProps> = ({ onAuthenticated })
   const [checking, setChecking] = useState(true);
   const [pinConfigured, setPinConfigured] = useState(true);
   const [envPinActive, setEnvPinActive] = useState(false);
-  const [ownerName, setOwnerName] = useState('Philip Otsoa');
+  const [ownerName, setOwnerName] = useState('Philip Otsoha');
   const [limits, setLimits] = useState<DeviceLimits>({
     total: 0,
     maxTotal: 3,
@@ -111,15 +111,15 @@ export const OwnerAuthGate: React.FC<OwnerAuthGateProps> = ({ onAuthenticated })
   const loadStatus = async () => {
     setChecking(true);
     setError('');
-    const res = await safeFetchJson<AuthStatusResponse>('/api/auth/status');
+    const res = await safeFetchJson<AuthStatusResponse>('/api/auth/status', {}, 'OwnerAuthGate.loadStatus');
     if (res.ok && res.data) {
-      setOwnerName(res.data.ownerName || 'Philip Otsoa');
+      setOwnerName(res.data.ownerName || 'Philip Otsoha');
       setPinConfigured(Boolean(res.data.pinConfigured));
       setEnvPinActive(Boolean(res.data.envPinActive));
       if (res.data.limits) setLimits(res.data.limits);
       if (res.data.authenticated && res.data.email && res.data.deviceId) {
         onAuthenticated({
-          ownerName: res.data.ownerName || 'Philip Otsoa',
+          ownerName: res.data.ownerName || 'Philip Otsoha',
           email: res.data.email,
           deviceId: res.data.deviceId,
           limits: res.data.limits,
@@ -165,7 +165,7 @@ export const OwnerAuthGate: React.FC<OwnerAuthGateProps> = ({ onAuthenticated })
     }
     if (!AUTHORIZED_EMAILS.includes(normalized)) {
       setError(
-        `Unauthorized email address ("${normalized}"). Access is strictly restricted to Philip Otsoa’s approved owner emails.`
+        `Unauthorized email address ("${normalized}"). Access is strictly restricted to Philip Otsoha’s approved owner emails.`
       );
       return;
     }
@@ -185,10 +185,14 @@ export const OwnerAuthGate: React.FC<OwnerAuthGateProps> = ({ onAuthenticated })
         ? { email: normalized, pin, deviceId, deviceKind, deviceLabel }
         : { email: normalized, pin, confirmPin, deviceId, deviceKind, deviceLabel };
 
-      const res = await safeFetchJson<LoginResponse>(endpoint, {
-        method: 'POST',
-        body: JSON.stringify(bodyPayload),
-      });
+      const res = await safeFetchJson<LoginResponse>(
+        endpoint,
+        {
+          method: 'POST',
+          body: JSON.stringify(bodyPayload),
+        },
+        'OwnerAuthGate.handleSubmit'
+      );
 
       if (res.status === 409 && res.data?.code === 'DEVICE_LIMIT_REACHED') {
         setLimitMode(true);
@@ -238,11 +242,15 @@ export const OwnerAuthGate: React.FC<OwnerAuthGateProps> = ({ onAuthenticated })
       const revokeRes = await safeFetchJson<{
         devices: RegisteredDeviceInfo[];
         limits: DeviceLimits;
-      }>('/api/auth/devices/revoke', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${manageToken}` },
-        body: JSON.stringify({ deviceId: targetDeviceId }),
-      });
+      }>(
+        '/api/auth/devices/revoke',
+        {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${manageToken}` },
+          body: JSON.stringify({ deviceId: targetDeviceId }),
+        },
+        'OwnerAuthGate.handleRevokeAndRetry'
+      );
 
       if (!revokeRes.ok || !revokeRes.data) {
         setError(revokeRes.error || 'Could not remove device slot.');
@@ -254,16 +262,20 @@ export const OwnerAuthGate: React.FC<OwnerAuthGateProps> = ({ onAuthenticated })
       setNotice('Device slot removed. Signing this device in…');
 
       // Now automatically retry login with the same verified email + PIN
-      const loginRes = await safeFetchJson<LoginResponse>('/api/auth/login', {
-        method: 'POST',
-        body: JSON.stringify({
-          email: email.trim().toLowerCase(),
-          pin,
-          deviceId,
-          deviceKind,
-          deviceLabel,
-        }),
-      });
+      const loginRes = await safeFetchJson<LoginResponse>(
+        '/api/auth/login',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            email: email.trim().toLowerCase(),
+            pin,
+            deviceId,
+            deviceKind,
+            deviceLabel,
+          }),
+        },
+        'OwnerAuthGate.handleRevokeAndRetry.login'
+      );
 
       if (!loginRes.ok || !loginRes.data?.token) {
         setError(
@@ -554,7 +566,7 @@ export const DeviceManagerModal: React.FC<DeviceManagerModalProps> = ({
     const res = await safeFetchJson<{
       devices: RegisteredDeviceInfo[];
       limits: DeviceLimits;
-    }>('/api/auth/devices');
+    }>('/api/auth/devices', {}, 'DeviceManagerModal.loadDevices');
     if (res.ok && res.data) {
       setDevices(res.data.devices);
       setLimits(res.data.limits);
@@ -575,10 +587,14 @@ export const DeviceManagerModal: React.FC<DeviceManagerModalProps> = ({
     const res = await safeFetchJson<{
       devices: RegisteredDeviceInfo[];
       limits: DeviceLimits;
-    }>('/api/auth/devices/revoke', {
-      method: 'POST',
-      body: JSON.stringify({ deviceId: targetId }),
-    });
+    }>(
+      '/api/auth/devices/revoke',
+      {
+        method: 'POST',
+        body: JSON.stringify({ deviceId: targetId }),
+      },
+      'DeviceManagerModal.handleRevoke'
+    );
     setBusyId(null);
     if (!res.ok || !res.data) {
       setError(res.error || 'Could not remove device.');
@@ -607,10 +623,14 @@ export const DeviceManagerModal: React.FC<DeviceManagerModalProps> = ({
       return;
     }
     setPinBusy(true);
-    const res = await safeFetchJson<{ message?: string }>('/api/auth/change-pin', {
-      method: 'POST',
-      body: JSON.stringify({ currentPin, newPin, confirmPin }),
-    });
+    const res = await safeFetchJson<{ message?: string }>(
+      '/api/auth/change-pin',
+      {
+        method: 'POST',
+        body: JSON.stringify({ currentPin, newPin, confirmPin }),
+      },
+      'DeviceManagerModal.handleChangePin'
+    );
     setPinBusy(false);
     if (!res.ok) {
       setError(res.error || 'Could not update 4-digit PIN.');
@@ -623,7 +643,7 @@ export const DeviceManagerModal: React.FC<DeviceManagerModalProps> = ({
   };
 
   const handleSignOut = async () => {
-    await safeFetchJson('/api/auth/logout', { method: 'POST' });
+    await safeFetchJson('/api/auth/logout', { method: 'POST' }, 'DeviceManagerModal.handleSignOut');
     clearAuthToken();
     onLock();
   };

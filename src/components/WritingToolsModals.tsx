@@ -45,14 +45,18 @@ export const TitleHelperModal: React.FC<{
         critique: string;
         wordCount: number;
         suggestions: Array<{ title: string; wordCount: number; rationale: string }>;
-      }>('/api/generate-section', {
-        method: 'POST',
-        body: JSON.stringify({
-          task: 'title-helper',
-          metadata: draft.metadata,
-          extraInput: topic,
-        }),
-      });
+      }>(
+        '/api/generate-section',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            task: 'title-helper',
+            metadata: draft.metadata,
+            extraInput: topic,
+          }),
+        },
+        'TitleHelperModal.runHelper'
+      );
       if (!res.ok || !res.data) throw new Error(res.error || 'Title analysis failed.');
       setResult(res.data);
     } catch (err) {
@@ -67,14 +71,18 @@ export const TitleHelperModal: React.FC<{
     setFullLoading(true);
     setError('');
     try {
-      const res = await safeFetchJson<Record<string, unknown>>('/api/generate-section', {
-        method: 'POST',
-        body: JSON.stringify({
-          task: 'title-only-full-draft',
-          metadata: { ...draft.metadata, exactTitle: topic.trim() },
-          extraInput: topic.trim(),
-        }),
-      });
+      const res = await safeFetchJson<Record<string, unknown>>(
+        '/api/generate-section',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            task: 'title-only-full-draft',
+            metadata: { ...draft.metadata, exactTitle: topic.trim() },
+            extraInput: topic.trim(),
+          }),
+        },
+        'TitleHelperModal.runTitleOnlyFullDraft'
+      );
       if (!res.ok || !res.data) throw new Error(res.error || 'Title-only full draft failed.');
       onTitleOnlyGenerate(topic.trim(), res.data);
       onClose();
@@ -223,14 +231,18 @@ export const ReferencesModal: React.FC<{
         cleaned?: string[];
         removedCount?: number;
         notes?: string;
-      }>('/api/generate-section', {
-        method: 'POST',
-        body: JSON.stringify({
-          task: 'clean-references',
-          metadata: draft.metadata,
-          extraInput: rawText,
-        }),
-      });
+      }>(
+        '/api/generate-section',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            task: 'clean-references',
+            metadata: draft.metadata,
+            extraInput: rawText,
+          }),
+        },
+        'ReferencesModal.smartClean'
+      );
       if (!res.ok || !res.data) throw new Error(res.error || 'Reference cleanup failed.');
       const list = Array.isArray(res.data.cleaned) ? res.data.cleaned : [];
       setRawText(list.join('\n'));
@@ -339,15 +351,19 @@ export const Chapter5Modal: React.FC<{
         conclusion?: string;
         recommendations?: string;
         furtherResearch?: string;
-      }>('/api/generate-section', {
-        method: 'POST',
-        body: JSON.stringify({
-          task: 'chapter5',
-          metadata: draft.metadata,
-          context: `Objectives:\n${draft.specificObjectives.join('\n')}\n\nAbstract:\n${draft.abstract}\n\nChapter 4 findings (n=${draft.metadata.calculatedSampleN || 'unset'}):\n${ch4Summary}`,
-          extraInput: notes,
-        }),
-      });
+      }>(
+        '/api/generate-section',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            task: 'chapter5',
+            metadata: draft.metadata,
+            context: `Objectives:\n${draft.specificObjectives.join('\n')}\n\nAbstract:\n${draft.abstract}\n\nChapter 4 findings (n=${draft.metadata.calculatedSampleN || 'unset'}):\n${ch4Summary}`,
+            extraInput: notes,
+          }),
+        },
+        'Chapter5Modal.generateCh5'
+      );
       if (!res.ok || !res.data) throw new Error(res.error || 'Could not generate Chapter 5.');
       setDiscussion(res.data.discussion ?? '');
       setConclusion(res.data.conclusion ?? '');
@@ -451,15 +467,19 @@ export const FixDocumentModal: React.FC<{
         summary: string;
         issues: AuditIssue[];
         fixedAbstract: string;
-      }>('/api/fix-document', {
-        method: 'POST',
-        body: JSON.stringify({
-          metadata: draft.metadata,
-          sections: draft.sections,
-          abstract: draft.abstract,
-          references: draft.references,
-        }),
-      });
+      }>(
+        '/api/fix-document',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            metadata: draft.metadata,
+            sections: draft.sections,
+            abstract: draft.abstract,
+            references: draft.references,
+          }),
+        },
+        'FixDocumentModal.runAudit'
+      );
       if (!res.ok || !res.data) throw new Error(res.error || 'Document audit failed.');
       setAudit(res.data);
     } catch (err) {
@@ -609,15 +629,19 @@ export const ChapterStudioModal: React.FC<{
       const res = await safeFetchJson<{
         sections?: Array<{ id?: string; chapter: number; heading: string; content: string }>;
         summaryNote?: string;
-      }>('/api/generate-section', {
-        method: 'POST',
-        body: JSON.stringify({
-          task: 'draft-chapter',
-          metadata: { ...draft.metadata, studyType: targetType },
-          context: `Existing title: ${draft.metadata.exactTitle}\nObjectives: ${draft.specificObjectives.join('; ')}\nSample size: ${draft.metadata.sampleSizeFormula} N=${draft.metadata.targetPopulationN} n=${draft.metadata.calculatedSampleN}\nExisting prose summary: ${draft.sections.filter((s) => s.content.trim()).map((s) => s.number + ' ' + s.heading).join(', ')}`,
-          extraInput: chHeading,
-        }),
-      });
+      }>(
+        '/api/generate-section',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            task: 'draft-chapter',
+            metadata: { ...draft.metadata, studyType: targetType },
+            context: `Existing title: ${draft.metadata.exactTitle}\nObjectives: ${draft.specificObjectives.join('; ')}\nSample size: ${draft.metadata.sampleSizeFormula} N=${draft.metadata.targetPopulationN} n=${draft.metadata.calculatedSampleN}\nExisting prose summary: ${draft.sections.filter((s) => s.content.trim()).map((s) => s.number + ' ' + s.heading).join(', ')}`,
+            extraInput: chHeading,
+          }),
+        },
+        'GenerateModeModal.generateChapter'
+      );
       if (!res.ok || !res.data) throw new Error(res.error || 'Could not draft chapter.');
       const incoming = res.data.sections ?? [];
       onUpdateDraft((prev) => {

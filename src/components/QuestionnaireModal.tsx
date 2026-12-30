@@ -26,15 +26,19 @@ export const QuestionnaireModal: React.FC<QuestionnaireModalProps> = ({
     setLoading(true);
     setError('');
     try {
-      const res = await safeFetchJson<QuestionnaireData & { error?: string }>('/api/generate-section', {
-        method: 'POST',
-        body: JSON.stringify({
-          task: 'questionnaire',
-          metadata: draft.metadata,
-          context: draft.specificObjectives.join('\n') || draft.sections.find((s) => s.number === '1.5')?.content || '',
-          extraInput: instructions,
-        }),
-      });
+      const res = await safeFetchJson<QuestionnaireData & { error?: string }>(
+        '/api/generate-section',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            task: 'questionnaire',
+            metadata: draft.metadata,
+            context: draft.specificObjectives.join('\n') || draft.sections.find((s) => s.number === '1.5')?.content || '',
+            extraInput: instructions,
+          }),
+        },
+        'QuestionnaireModal.generate'
+      );
       if (!res.ok || !res.data || !Array.isArray(res.data.sections)) {
         throw new Error(res.error || 'Failed to generate questionnaire.');
       }

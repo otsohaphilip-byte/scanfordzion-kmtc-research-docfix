@@ -820,6 +820,11 @@ export default function App() {
             onToggleTocNumbers={handleToggleTocNumbers}
             onExported={(label) => logActivity(`Exported ${label}`, 'exported')}
             onOpenModal={(m) => openModalWithTab(m)}
+            onPrintPdf={() => {
+              setPreviewMode('wps');
+              setTab('preview');
+              setTimeout(() => window.print(), 250);
+            }}
           />
         )}
       </main>

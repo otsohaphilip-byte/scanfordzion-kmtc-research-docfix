@@ -12,13 +12,26 @@ const PORT = Number(process.env.PORT) || 3000;
 const isProd = process.env.NODE_ENV === 'production';
 
 app.use(express.json({ limit: '25mb' }));
+app.use((err: Error & { status?: number; type?: string }, req: Request, res: Response, next: NextFunction) => {
+  if (err && (err.type === 'entity.parse.failed' || err instanceof SyntaxError)) {
+    console.error('[KMTC Server JSON] Request body parse failed', {
+      method: req.method,
+      url: req.originalUrl,
+      error: err.message,
+    });
+    return res.status(400).json({
+      error: `Invalid JSON request body sent to ${req.originalUrl}: ${err.message}`,
+    });
+  }
+  return next(err);
+});
 
 // ============================================================
-// OWNER-ONLY ACCESS CONTROL (Philip Otsoa)
+// OWNER-ONLY ACCESS CONTROL (Philip Otsoha)
 // Exact email allowlist + 4-digit scrypt-hashed PIN + device cap
 // Limits: max 3 registered devices total (<= 2 phones, <= 1 laptop)
 // ============================================================
-const OWNER_NAME = 'Philip Otsoa';
+const OWNER_NAME = 'Philip Otsoha';
 const ALLOWED_EMAILS = new Set([
   'otsohaphilip@gmail.com',
   'scanfordzion@gmail.com',
@@ -75,15 +88,54 @@ function ensureAuthFilePath(): string {
   return AUTH_FILE;
 }
 
+function redactServerPreview(raw: string, maxLen = 600): string {
+  const redacted = raw.replace(
+    /("(?:salt|hash|token|manageToken|pin)"\s*:\s*")([^"]*)(")/gi,
+    '$1[REDACTED]$3'
+  );
+  if (redacted.length <= maxLen) return redacted;
+  return `${redacted.slice(0, maxLen)}… [truncated, ${raw.length} chars total]`;
+}
+
+function safeParseServerJson<T>(raw: string, fallback: T, source: string): T {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    console.warn('[KMTC Server JSON] Empty input before parse', { source, length: raw.length });
+    return fallback;
+  }
+  console.info('[KMTC Server JSON] Before parse', {
+    source,
+    length: trimmed.length,
+    rawPreview: redactServerPreview(trimmed),
+  });
+  try {
+    return JSON.parse(trimmed) as T;
+  } catch (err) {
+    console.error('[KMTC Server JSON] Parse failed', {
+      source,
+      error: err instanceof Error ? err.message : String(err),
+      rawPreview: redactServerPreview(trimmed),
+    });
+    return fallback;
+  }
+}
+
 function loadAuthStore(): AuthStore {
   try {
     const filePath = ensureAuthFilePath();
     if (!fs.existsSync(filePath)) {
       return { pin: null, devices: [] };
     }
-    const raw = fs.readFileSync(filePath, 'utf-8').trim();
-    if (!raw) return { pin: null, devices: [] };
-    const parsed = JSON.parse(raw) as Partial<AuthStore>;
+    const raw = fs.readFileSync(filePath, 'utf-8');
+    if (!raw.trim()) {
+      console.warn('[KMTC Server JSON] Empty auth file', { source: 'loadAuthStore(data/owner-auth.json)' });
+      return { pin: null, devices: [] };
+    }
+    const parsed = safeParseServerJson<Partial<AuthStore>>(
+      raw,
+      {},
+      'loadAuthStore(data/owner-auth.json)'
+    );
     const devices = Array.isArray(parsed.devices)
       ? parsed.devices.filter(
           (d): d is RegisteredDevice =>
@@ -100,7 +152,11 @@ function loadAuthStore(): AuthStore {
         ? parsed.pin
         : null;
     return { pin, devices };
-  } catch {
+  } catch (err) {
+    console.error('[KMTC Server JSON] loadAuthStore failed', {
+      source: 'loadAuthStore(data/owner-auth.json)',
+      error: err instanceof Error ? err.message : String(err),
+    });
     return { pin: null, devices: [] };
   }
 }
@@ -327,7 +383,7 @@ app.post('/api/auth/setup-pin', (req: Request, res: Response) => {
   const email = normalizeEmail(req.body?.email);
   if (!ALLOWED_EMAILS.has(email)) {
     return res.status(403).json({
-      error: 'Unauthorized email address. Only Philip Otsoa’s authorized owner accounts may set up KMTC DocFix.',
+      error: 'Unauthorized email address. Only Philip Otsoha’s authorized owner accounts may set up KMTC DocFix.',
     });
   }
 
@@ -393,7 +449,7 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
   if (!ALLOWED_EMAILS.has(email)) {
     return res.status(403).json({
       code: 'UNAUTHORIZED_EMAIL',
-      error: 'Unauthorized email address. Access to KMTC DocFix is strictly restricted to Philip Otsoa’s approved owner emails.',
+      error: 'Unauthorized email address. Access to KMTC DocFix is strictly restricted to Philip Otsoha’s approved owner emails.',
     });
   }
 
@@ -575,12 +631,25 @@ const ALLOWED_MEDIA_MIME = new Set([
   'image/webp',
 ]);
 
-function safeParseModelJson<T = Record<string, unknown>>(raw: string | undefined, fallback: T): T {
+function safeParseModelJson<T = Record<string, unknown>>(
+  raw: string | undefined,
+  fallback: T,
+  source = 'safeParseModelJson'
+): T {
   const trimmed = (raw ?? '').trim();
-  if (!trimmed) return fallback;
+  if (!trimmed) {
+    console.warn('[KMTC Server Model JSON] Empty model output before parse', { source });
+    return fallback;
+  }
+  console.info('[KMTC Server Model JSON] Before parse', {
+    source,
+    length: trimmed.length,
+    rawPreview: redactServerPreview(trimmed),
+  });
   try {
     return JSON.parse(trimmed) as T;
-  } catch {
+  } catch (err) {
+    const firstErr = err instanceof Error ? err.message : String(err);
     // Strip markdown code fences if present
     const stripped = trimmed
       .replace(/^```(?:json)?\s*/i, '')
@@ -588,7 +657,13 @@ function safeParseModelJson<T = Record<string, unknown>>(raw: string | undefined
       .trim();
     try {
       return JSON.parse(stripped) as T;
-    } catch {
+    } catch (err2) {
+      console.error('[KMTC Server Model JSON] Parse failed', {
+        source,
+        firstError: firstErr,
+        strippedError: err2 instanceof Error ? err2.message : String(err2),
+        rawPreview: redactServerPreview(trimmed),
+      });
       return fallback;
     }
   }
@@ -836,9 +911,11 @@ ${text ? `DOCUMENT TEXT:\n${String(text).slice(0, 65000)}` : 'Read the attached 
       },
     });
 
-    const parsed = safeParseModelJson(interaction.output_text, null);
+    const parsed = safeParseModelJson(interaction.output_text, null, 'POST /api/extract-document');
     if (!parsed) {
-      return res.status(502).json({ error: 'Structured extraction returned unreadable JSON. Local extracted text has been preserved.' });
+      return res.status(502).json({
+        error: 'Structured extraction returned unreadable JSON (see server log for raw model output). Local extracted text has been preserved.',
+      });
     }
     return res.json(parsed);
   } catch (err) {
@@ -896,7 +973,7 @@ Return JSON with critique, wordCount, and 4 focused suggestions strictly 15–20
           },
         },
       });
-      return res.json(safeParseModelJson(interaction.output_text, { critique: 'No analysis returned.', wordCount: 0, suggestions: [] }));
+      return res.json(safeParseModelJson(interaction.output_text, { critique: 'No analysis returned.', wordCount: 0, suggestions: [] }, 'POST /api/generate-section:title-helper'));
     }
 
     if (task === 'title-only-full-draft') {
@@ -973,7 +1050,7 @@ CRITICAL QUALITY RULES:
           },
         },
       });
-      return res.json(safeParseModelJson(interaction.output_text, { sections: [], references: [], summaryNote: 'No content returned.' }));
+      return res.json(safeParseModelJson(interaction.output_text, { sections: [], references: [], summaryNote: 'No content returned.' }, 'POST /api/generate-section:title-only-full-draft'));
     }
 
     if (task === 'questionnaire') {
@@ -1030,7 +1107,7 @@ Include Section A (Socio-demographic characteristics) and sections aligned with 
           },
         },
       });
-      return res.json(safeParseModelJson(interaction.output_text, { title: 'Questionnaire', instructions: '', sections: [] }));
+      return res.json(safeParseModelJson(interaction.output_text, { title: 'Questionnaire', instructions: '', sections: [] }, 'POST /api/generate-section:questionnaire'));
     }
 
     if (task === 'clean-references') {
@@ -1057,7 +1134,7 @@ ${String(extraInput || context || '').slice(0, 30000)}`,
           },
         },
       });
-      return res.json(safeParseModelJson(interaction.output_text, { cleaned: [], removedCount: 0, notes: '' }));
+      return res.json(safeParseModelJson(interaction.output_text, { cleaned: [], removedCount: 0, notes: '' }, 'POST /api/generate-section:clean-references'));
     }
 
     if (task === 'draft-chapter') {
@@ -1102,7 +1179,7 @@ ${String(context ?? '').slice(0, 20000)}`,
           },
         },
       });
-      return res.json(safeParseModelJson(interaction.output_text, { sections: [], summaryNote: '' }));
+      return res.json(safeParseModelJson(interaction.output_text, { sections: [], summaryNote: '' }, 'POST /api/generate-section:draft-chapter'));
     }
 
     if (task === 'chapter5') {
@@ -1135,7 +1212,7 @@ ${String(extraInput ?? '').slice(0, 2000)}`,
           },
         },
       });
-      return res.json(safeParseModelJson(interaction.output_text, { discussion: '', conclusion: '', recommendations: '', furtherResearch: '' }));
+      return res.json(safeParseModelJson(interaction.output_text, { discussion: '', conclusion: '', recommendations: '', furtherResearch: '' }, 'POST /api/generate-section:chapter5'));
     }
 
     const interaction = await ai.interactions.create({
@@ -1225,7 +1302,7 @@ ${payload}`,
       },
     });
 
-    return res.json(safeParseModelJson(interaction.output_text, { summary: 'No audit summary returned.', issues: [], fixedAbstract: '' }));
+    return res.json(safeParseModelJson(interaction.output_text, { summary: 'No audit summary returned.', issues: [], fixedAbstract: '' }, 'POST /api/fix-document'));
   } catch (err) {
     return handleGeminiError(err, res);
   }
@@ -1246,10 +1323,22 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
-    app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
+    app.use(
+      express.static(distDir, {
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith('index.html') || filePath.endsWith('sw.js') || filePath.endsWith('manifest.webmanifest')) {
+            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+          }
+        },
+      })
+    );
+    app.get('*', (req, res) => {
+      if (req.path.startsWith('/api/')) {
+        return res.status(404).json({ error: `API endpoint not found: ${req.originalUrl}` });
+      }
       const indexHtml = path.resolve(distDir, 'index.html');
       if (fs.existsSync(indexHtml)) {
+        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
         res.sendFile(indexHtml);
       } else {
         res.status(404).send('Build output not found.');

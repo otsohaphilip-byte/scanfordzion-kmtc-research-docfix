@@ -63,14 +63,18 @@ export const ChatDrawer: React.FC<ChatDrawerProps> = ({ draft, onClose }) => {
         `Ch4 tables: ${draft.chapter4Tables.length}`,
       ].join('\n');
 
-      const res = await safeFetchJson<{ reply?: string; error?: string }>('/api/chat', {
-        method: 'POST',
-        body: JSON.stringify({
-          messages: nextHistory.map((m) => ({ role: m.role, content: m.content })),
-          metadata: draft.metadata,
-          documentSummary: summary,
-        }),
-      });
+      const res = await safeFetchJson<{ reply?: string; error?: string }>(
+        '/api/chat',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            messages: nextHistory.map((m) => ({ role: m.role, content: m.content })),
+            metadata: draft.metadata,
+            documentSummary: summary,
+          }),
+        },
+        'ChatDrawer.sendMessage'
+      );
       if (!res.ok || !res.data?.reply) {
         throw new Error(res.error || 'Could not reach DocFix assistant.');
       }

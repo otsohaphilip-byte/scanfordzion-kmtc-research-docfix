@@ -182,15 +182,19 @@ export const Chapter4Modal: React.FC<Chapter4ModalProps> = ({
       const tableText = tbl.rows
         .map((r) => `${r.category}: ${r.frequency} (${(((Number(r.frequency) || 0) / total) * 100).toFixed(1)}%)`)
         .join('\n');
-      const res = await safeFetchJson<{ text?: string; error?: string }>('/api/generate-section', {
-        method: 'POST',
-        body: JSON.stringify({
-          task: 'chapter4-narrative',
-          metadata: draft.metadata,
-          context: `Table ${tbl.number}: ${tbl.title}\nTotal N=${total}\n${tableText}`,
-          extraInput: 'Write a concise 2–4 sentence past-tense academic interpretation citing exact frequencies and percentages.',
-        }),
-      });
+      const res = await safeFetchJson<{ text?: string; error?: string }>(
+        '/api/generate-section',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            task: 'chapter4-narrative',
+            metadata: draft.metadata,
+            context: `Table ${tbl.number}: ${tbl.title}\nTotal N=${total}\n${tableText}`,
+            extraInput: 'Write a concise 2–4 sentence past-tense academic interpretation citing exact frequencies and percentages.',
+          }),
+        },
+        'Chapter4Modal.draftNarrative'
+      );
       if (!res.ok || !res.data?.text) throw new Error(res.error || 'Could not draft interpretation.');
       updateTable(tbl.id, { narrative: res.data.text });
     } catch (err) {

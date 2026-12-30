@@ -190,15 +190,19 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
       setProgressPct(82);
       setStatus(`Running deep KMTC structure scan (${parsed.extractionMethod})…`);
 
-      const res = await safeFetchJson<ExtractApiResponse>('/api/extract-document', {
-        method: 'POST',
-        body: JSON.stringify({
-          fileName: parsed.fileName,
-          text: parsed.rawText,
-          fileBase64: parsed.fileBase64,
-          mimeType: parsed.mimeType,
-        }),
-      });
+      const res = await safeFetchJson<ExtractApiResponse>(
+        '/api/extract-document',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            fileName: parsed.fileName,
+            text: parsed.rawText,
+            fileBase64: parsed.fileBase64,
+            mimeType: parsed.mimeType,
+          }),
+        },
+        'UploadPanel.handleFile'
+      );
 
       if (res.ok && res.data) {
         applyExtractedData(
