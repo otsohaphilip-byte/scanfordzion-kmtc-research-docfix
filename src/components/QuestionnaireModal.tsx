@@ -1,0 +1,271 @@
+import React, { useState } from 'react';
+import { Loader2, Copy, Download, Check, Plus, Trash2 } from 'lucide-react';
+import { DraftDocument, QuestionnaireData } from '../types/kmtc';
+import { exportQuestionnaireCSV, exportQuestionnaireGoogleFormsText, uid } from '../lib/kmtcRules';
+import { ModalShell } from './ModalShell';
+
+interface QuestionnaireModalProps {
+  draft: DraftDocument;
+  onSave: (q: QuestionnaireData) => void;
+  onClose: () => void;
+}
+
+export const QuestionnaireModal: React.FC<QuestionnaireModalProps> = ({
+  draft,
+  onSave,
+  onClose,
+}) => {
+  const [questionnaire, setQuestionnaire] = useState<QuestionnaireData | null>(draft.questionnaire);
+  const [instructions, setInstructions] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [copied, setCopied] = useState(false);
+
+  const generate = async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const res = await fetch('/api/generate-section', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          task: 'questionnaire',
+          metadata: draft.metadata,
+          context: draft.specificObjectives.join('\n') || draft.sections.find((s) => s.number === '1.5')?.content || '',
+          extraInput: instructions,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to generate questionnaire.');
+      setQuestionnaire(data);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Generation error.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const downloadKoboCSV = () => {
+    if (!questionnaire) return;
+    const csv = exportQuestionnaireCSV(questionnaire);
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'KMTC_Questionnaire_KoboToolbox.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const copyGoogleForms = async () => {
+    if (!questionnaire) return;
+    await navigator.clipboard.writeText(exportQuestionnaireGoogleFormsText(questionnaire));
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  return (
+    <ModalShell
+      title="Questionnaire Builder"
+      subtitle="Export to Word Appendix, Google Forms text, or KoboToolbox CSV"
+      onClose={onClose}
+      wide
+      footer={
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex gap-2">
+            {questionnaire && (
+              <>
+                <button
+                  type="button"
+                  onClick={copyGoogleForms}
+                  className="flex min-h-[42px] items-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3 text-xs font-semibold text-[#1D1819]"
+                >
+                  {copied ? <Check className="h-3.5 w-3.5 text-emerald-700" /> : <Copy className="h-3.5 w-3.5" />}
+                  {copied ? 'Copied' : 'Google Forms'}
+                </button>
+                <button
+                  type="button"
+                  onClick={downloadKoboCSV}
+                  className="flex min-h-[42px] items-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3 text-xs font-semibold text-[#1D1819]"
+                >
+                  <Download className="h-3.5 w-3.5" /> Kobo CSV
+                </button>
+              </>
+            )}
+          </div>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="min-h-[44px] rounded-xl border border-stone-300 bg-white px-4 text-sm font-medium text-[#1D1819]"
+            >
+              Close
+            </button>
+            {questionnaire && (
+              <button
+                type="button"
+                onClick={() => {
+                  onSave(questionnaire);
+                  onClose();
+                }}
+                className="min-h-[44px] rounded-xl bg-[#6D1B2A] px-5 text-sm font-semibold text-white"
+              >
+                Save to Appendix
+              </button>
+            )}
+          </div>
+        </div>
+      }
+    >
+      <div className="space-y-4">
+        <div className="space-y-2 rounded-2xl border border-stone-200 bg-[#FAF8F6] p-4">
+          <label className="block">
+            <span className="mb-1 block text-xs font-semibold text-[#1D1819]">
+              Questionnaire Focus / Instructions
+            </span>
+            <textarea
+              rows={2}
+              value={instructions}
+              onChange={(e) => setInstructions(e.target.value)}
+              placeholder="Optional: specify sections, Likert scales, or specific variables aligned to your objectives…"
+              className="w-full rounded-xl border border-stone-300 bg-white p-2.5 text-xs"
+            />
+          </label>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={loading}
+              onClick={generate}
+              className="flex min-h-[44px] items-center gap-2 rounded-xl bg-[#6D1B2A] px-4 text-sm font-semibold text-white disabled:opacity-50"
+            >
+              {loading && <Loader2 className="h-4 w-4 animate-spin" />}
+              {questionnaire ? 'Regenerate Questionnaire' : 'Generate Questionnaire'}
+            </button>
+            {!questionnaire && (
+              <button
+                type="button"
+                onClick={() =>
+                  setQuestionnaire({
+                    title: draft.metadata.exactTitle || 'Structured Research Questionnaire',
+                    instructions: 'Tick the appropriate option or write your response in the space provided.',
+                    sections: [
+                      {
+                        code: 'A',
+                        title: 'Socio-Demographic Characteristics',
+                        questions: [
+                          {
+                            id: uid('q'),
+                            text: 'Age bracket of respondent',
+                            type: 'single',
+                            options: ['18–29 years', '30–44 years', '45 years and above'],
+                            required: true,
+                          },
+                        ],
+                      },
+                    ],
+                  })
+                }
+                className="flex min-h-[44px] items-center gap-1.5 rounded-xl border border-stone-300 bg-white px-4 text-xs font-semibold text-[#1D1819]"
+              >
+                <Plus className="h-4 w-4" /> Start Blank
+              </button>
+            )}
+          </div>
+          {error && <p className="text-xs text-red-700">{error}</p>}
+        </div>
+
+        {questionnaire && (
+          <div className="space-y-4">
+            <input
+              type="text"
+              value={questionnaire.title}
+              onChange={(e) => setQuestionnaire({ ...questionnaire, title: e.target.value })}
+              className="min-h-[42px] w-full rounded-xl border border-stone-300 px-3 text-sm font-semibold"
+            />
+            {questionnaire.sections.map((sec, si) => (
+              <div key={sec.code + si} className="space-y-2.5 rounded-2xl border border-stone-200 p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-[#6D1B2A]">
+                    Section {sec.code}: {sec.title}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = questionnaire.sections.map((s, idx) =>
+                        idx === si
+                          ? {
+                              ...s,
+                              questions: [
+                                ...s.questions,
+                                {
+                                  id: uid('q'),
+                                  text: 'New question item',
+                                  type: 'single' as const,
+                                  options: ['Yes', 'No'],
+                                  required: true,
+                                },
+                              ],
+                            }
+                          : s
+                      );
+                      setQuestionnaire({ ...questionnaire, sections: next });
+                    }}
+                    className="text-xs font-semibold text-[#6D1B2A] hover:underline"
+                  >
+                    + Add Question
+                  </button>
+                </div>
+                {sec.questions.map((q, qi) => (
+                  <div key={q.id} className="space-y-1.5 rounded-xl bg-[#FAF8F6] p-3">
+                    <div className="flex items-start gap-2">
+                      <span className="mt-2 font-mono text-xs font-semibold text-[#655B5D]">
+                        {qi + 1}.
+                      </span>
+                      <input
+                        type="text"
+                        value={q.text}
+                        onChange={(e) => {
+                          const next = questionnaire.sections.map((s, sIdx) =>
+                            sIdx === si
+                              ? {
+                                  ...s,
+                                  questions: s.questions.map((item, qIdx) =>
+                                    qIdx === qi ? { ...item, text: e.target.value } : item
+                                  ),
+                                }
+                              : s
+                          );
+                          setQuestionnaire({ ...questionnaire, sections: next });
+                        }}
+                        className="min-h-[38px] flex-1 rounded-lg border border-stone-200 bg-white px-2.5 text-xs"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = questionnaire.sections.map((s, sIdx) =>
+                            sIdx === si
+                              ? { ...s, questions: s.questions.filter((_, qIdx) => qIdx !== qi) }
+                              : s
+                          );
+                          setQuestionnaire({ ...questionnaire, sections: next });
+                        }}
+                        className="p-2 text-stone-400 hover:text-red-700"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                    {q.options.length > 0 && (
+                      <div className="pl-5 text-[11px] text-[#655B5D]">
+                        Options: {q.options.join(' · ')}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </ModalShell>
+  );
+};

@@ -1,0 +1,6 @@
+{
+  "name": "KMTC DocFix",
+  "description": "Mobile-first PWA for Kenya Medical Training College students to audit, fix, format, and generate research proposals, dissertations, and case studies following KMTC/QP-04/PRD/GUD (May 2024).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

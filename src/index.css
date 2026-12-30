@@ -1,0 +1,67 @@
+@import "tailwindcss";
+
+@theme {
+  --color-kmtc-maroon: #6D1B2A;
+  --color-kmtc-maroon-dark: #541420;
+  --color-kmtc-maroon-soft: #F6ECEE;
+  --color-kmtc-gold: #C5A059;
+  --color-kmtc-gold-dark: #9B7B3C;
+  --color-kmtc-gold-soft: #FBF6EB;
+  --color-canvas: #F7F5F2;
+  --color-surface: #FFFFFF;
+  --color-ink: #1D1819;
+  --color-muted: #655B5D;
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-serif: "Source Serif 4", Georgia, serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+@layer base {
+  html {
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+    overflow-x: hidden;
+  }
+}
+
+.doc-preview-page {
+  font-family: "Times New Roman", Times, serif;
+  color: #000000;
+  background-color: #ffffff;
+  box-shadow: 0 2px 16px rgba(29, 24, 25, 0.08);
+}
+
+.pb-safe {
+  padding-bottom: max(env(safe-area-inset-bottom, 0px), 8px);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Smooth custom scrollbars for drawers and horizontal scrollers */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(109, 27, 42, 0.18);
+  border-radius: 999px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
