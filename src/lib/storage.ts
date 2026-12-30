@@ -1,4 +1,5 @@
 import { AppSettings, DraftDocument, HistoryLogEntry } from '../types/kmtc';
+import { normalizeDraft } from './kmtcRules';
 import { safeJsonParse, safeStorageGet, safeStorageRemove, safeStorageSet } from './safeJson';
 
 const DRAFTS_KEY = 'kmtc_docfix_drafts_v1';
@@ -20,10 +21,19 @@ export function loadDrafts(): DraftDocument[] {
   const raw = safeStorageGet(DRAFTS_KEY);
   const parsed = safeJsonParse<unknown>(raw, [], `storage.loadDrafts(localStorage:${DRAFTS_KEY})`);
   if (!Array.isArray(parsed)) return [];
-  return parsed.filter(
-    (d): d is DraftDocument =>
-      Boolean(d) && typeof d === 'object' && typeof (d as DraftDocument).id === 'string'
-  );
+  return parsed
+    .filter(
+      (d): d is DraftDocument =>
+        Boolean(d) && typeof d === 'object' && typeof (d as DraftDocument).id === 'string'
+    )
+    .map((d) => {
+      try {
+        return normalizeDraft(d);
+      } catch (err) {
+        console.warn('[KMTC Storage] Could not normalize draft cleanly:', err);
+        return d;
+      }
+    });
 }
 
 export function saveDrafts(drafts: DraftDocument[]): void {

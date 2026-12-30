@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { Loader2, Copy, Download, Check, Plus, Trash2 } from 'lucide-react';
+import { Loader2, Copy, Download, Check, Plus, Trash2, Zap, Sparkles } from 'lucide-react';
 import { DraftDocument, QuestionnaireData } from '../types/kmtc';
 import { exportQuestionnaireCSV, exportQuestionnaireGoogleFormsText, uid } from '../lib/kmtcRules';
+import { buildFastQuestionnaire } from '../lib/generators';
 import { safeFetchJson } from '../lib/safeJson';
 import { ModalShell } from './ModalShell';
 
@@ -19,12 +20,24 @@ export const QuestionnaireModal: React.FC<QuestionnaireModalProps> = ({
   const [questionnaire, setQuestionnaire] = useState<QuestionnaireData | null>(draft.questionnaire);
   const [instructions, setInstructions] = useState('');
   const [loading, setLoading] = useState(false);
+  const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
 
-  const generate = async () => {
+  const generateFast = () => {
+    setError('');
+    const built = buildFastQuestionnaire(draft, instructions);
+    setQuestionnaire(built);
+    const totalQs = built.sections.reduce((acc, s) => acc + s.questions.length, 0);
+    setStatus(
+      `Generated ${built.sections.length} section(s) (${totalQs} questions) instantly from your objectives and locked sample size.`
+    );
+  };
+
+  const polishWithAi = async () => {
     setLoading(true);
     setError('');
+    setStatus('');
     try {
       const res = await safeFetchJson<QuestionnaireData & { error?: string }>(
         '/api/generate-section',
@@ -33,16 +46,20 @@ export const QuestionnaireModal: React.FC<QuestionnaireModalProps> = ({
           body: JSON.stringify({
             task: 'questionnaire',
             metadata: draft.metadata,
-            context: draft.specificObjectives.join('\n') || draft.sections.find((s) => s.number === '1.5')?.content || '',
+            context:
+              draft.specificObjectives.join('\n') ||
+              draft.sections.find((s) => s.number === '1.5.2' || s.number === '1.5')?.content ||
+              '',
             extraInput: instructions,
           }),
         },
-        'QuestionnaireModal.generate'
+        'QuestionnaireModal.polishWithAi'
       );
       if (!res.ok || !res.data || !Array.isArray(res.data.sections)) {
-        throw new Error(res.error || 'Failed to generate questionnaire.');
+        throw new Error(res.error || 'AI polish unavailable. You can use the fast template above.');
       }
       setQuestionnaire(res.data);
+      setStatus('Questionnaire polished with AI.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Generation error.');
     } finally {
@@ -72,7 +89,7 @@ export const QuestionnaireModal: React.FC<QuestionnaireModalProps> = ({
   return (
     <ModalShell
       title="Questionnaire Builder"
-      subtitle="Export to Word Appendix, Google Forms text, or KoboToolbox CSV"
+      subtitle="Instant objective-mapped templates + optional AI polish · Word, Google Forms & Kobo CSV"
       onClose={onClose}
       wide
       footer={
@@ -133,28 +150,36 @@ export const QuestionnaireModal: React.FC<QuestionnaireModalProps> = ({
             · {draft.metadata.sampleSizeFormula}
           </div>
         )}
-        <div className="space-y-2 rounded-2xl border border-stone-200 bg-[#FAF8F6] p-4">
+        <div className="space-y-2.5 rounded-2xl border border-stone-200 bg-[#FAF8F6] p-4">
           <label className="block">
             <span className="mb-1 block text-xs font-semibold text-[#1D1819]">
-              Questionnaire Focus / Instructions
+              Questionnaire Focus / Extra Instructions (Optional)
             </span>
             <textarea
               rows={2}
               value={instructions}
               onChange={(e) => setInstructions(e.target.value)}
-              placeholder="Optional: specify sections, Likert scales, or specific variables aligned to your objectives…"
+              placeholder="Optional: specify variables, Likert scales, or facility-specific items…"
               className="w-full rounded-xl border border-stone-300 bg-white p-2.5 text-xs"
             />
           </label>
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
-              disabled={loading}
-              onClick={generate}
-              className="flex min-h-[44px] items-center gap-2 rounded-xl bg-[#6D1B2A] px-4 text-sm font-semibold text-white disabled:opacity-50"
+              onClick={generateFast}
+              className="flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#6D1B2A] px-4 text-sm font-semibold text-white hover:bg-[#541420]"
             >
-              {loading && <Loader2 className="h-4 w-4 animate-spin" />}
-              {questionnaire ? 'Regenerate Questionnaire' : 'Generate Questionnaire'}
+              <Zap className="h-4 w-4" />
+              {questionnaire ? 'Rebuild Fast Template' : 'Generate Fast (Instant)'}
+            </button>
+            <button
+              type="button"
+              disabled={loading}
+              onClick={polishWithAi}
+              className="flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#C5A059] bg-[#FBF6EB] px-4 text-xs font-semibold text-[#543E14] disabled:opacity-50"
+            >
+              {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+              {loading ? 'Polishing…' : 'Optional AI Polish'}
             </button>
             {!questionnaire && (
               <button
@@ -189,6 +214,7 @@ export const QuestionnaireModal: React.FC<QuestionnaireModalProps> = ({
               </button>
             )}
           </div>
+          {status && <p className="text-xs font-medium text-emerald-700">{status}</p>}
           {error && <p className="text-xs text-red-700">{error}</p>}
         </div>
 

@@ -1,7 +1,12 @@
 import React, { useState } from 'react';
 import { Download, Loader2, ShieldCheck, AlertCircle, CheckCircle2, FileText, Printer } from 'lucide-react';
 import { AppSettings, ActiveModal, DraftDocument } from '../types/kmtc';
-import { computeComplianceChecks, computeDocStats, computeMissingChecklist } from '../lib/kmtcRules';
+import {
+  computeComplianceChecks,
+  computeDocStats,
+  computeMissingChecklist,
+  sanitizeExportFileName,
+} from '../lib/kmtcRules';
 import { generateKmtcDocx } from '../lib/docxExport';
 import { generateKmtcDocHtml } from '../lib/docExport';
 
@@ -9,6 +14,7 @@ interface DownloadViewProps {
   draft: DraftDocument;
   settings: AppSettings;
   onToggleTocNumbers: () => void;
+  onRenameFile: (name: string) => void;
   onExported: (fileName: string) => void;
   onOpenModal: (m: ActiveModal) => void;
   onPrintPdf?: () => void;
@@ -18,6 +24,7 @@ export const DownloadView: React.FC<DownloadViewProps> = ({
   draft,
   settings,
   onToggleTocNumbers,
+  onRenameFile,
   onExported,
   onOpenModal,
   onPrintPdf,
@@ -25,6 +32,18 @@ export const DownloadView: React.FC<DownloadViewProps> = ({
   const [exporting, setExporting] = useState(false);
   const [doneMsg, setDoneMsg] = useState('');
   const [error, setError] = useState('');
+  const finalDocxName = sanitizeExportFileName(
+    draft.fileName,
+    draft.metadata.exactTitle,
+    draft.metadata.studyType,
+    'docx'
+  );
+  const finalDocName = sanitizeExportFileName(
+    draft.fileName,
+    draft.metadata.exactTitle,
+    draft.metadata.studyType,
+    'doc'
+  );
 
   const stats = computeDocStats(draft);
   const checklist = computeMissingChecklist(draft);
@@ -167,11 +186,31 @@ export const DownloadView: React.FC<DownloadViewProps> = ({
           </div>
         </div>
 
+        <div className="mt-4 rounded-xl border border-stone-200 bg-[#FAF8F6] p-3.5">
+          <label className="block">
+            <span className="mb-1.5 flex items-center justify-between text-xs font-semibold text-[#1D1819]">
+              <span>Rename Document (Download Filename)</span>
+              <span className="font-mono text-[10px] font-normal text-[#655B5D]">.docx / .doc</span>
+            </span>
+            <input
+              type="text"
+              value={draft.fileName}
+              onChange={(e) => onRenameFile(e.target.value)}
+              placeholder="e.g., Mary_Wanjiru_KMTC_Proposal"
+              className="min-h-[42px] w-full rounded-xl border border-stone-300 bg-white px-3 text-sm text-[#1D1819] focus:border-[#6D1B2A] focus:outline-none"
+            />
+          </label>
+          <p className="mt-1.5 font-mono text-[11px] text-[#655B5D] break-all">
+            Exports as: <strong className="text-[#1D1819]">{finalDocxName}</strong> ·{' '}
+            <span>{finalDocName}</span>
+          </p>
+        </div>
+
         <button
           type="button"
           disabled={exporting}
           onClick={handleExport}
-          className="mt-5 flex min-h-[52px] w-full items-center justify-center gap-2 rounded-xl bg-[#6D1B2A] px-5 text-sm font-bold text-white transition-colors hover:bg-[#541420] disabled:opacity-50"
+          className="mt-4 flex min-h-[52px] w-full items-center justify-center gap-2 rounded-xl bg-[#6D1B2A] px-5 text-sm font-bold text-white transition-colors hover:bg-[#541420] disabled:opacity-50"
         >
           {exporting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
           {exporting ? 'Building Word Document…' : 'Download Final Word (.docx)'}

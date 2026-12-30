@@ -3,10 +3,13 @@ import {
   KMTC_INSTITUTION,
   buildDynamicTOC,
   cleanReferencesList,
+  formatDepartmentLabel,
   getActiveChapters,
   getChapterHeading,
   getDeclarationStatement,
   getSubmissionStatement,
+  sanitizeAndOrderSections,
+  sanitizeExportFileName,
   syncField,
   toRoman,
 } from './kmtcRules';
@@ -78,7 +81,7 @@ export function generateKmtcDocHtml(draft: DraftDocument, settings: AppSettings)
       <p style="font-weight:bold;margin:18pt 0 6pt 0;">${escapeHtml(
         m.campus.trim() ? `${KMTC_INSTITUTION} — ${m.campus.trim()}` : KMTC_INSTITUTION
       )}</p>
-      <p style="margin:6pt 0 42pt 0;">Department of ${escapeHtml(syncField(m.department, 'department'))}</p>
+      <p style="margin:6pt 0 42pt 0;">${escapeHtml(formatDepartmentLabel(m.department, 'Department of [VERIFY: department]'))}</p>
       <p style="max-width:420pt;margin:0 auto 42pt auto;line-height:135%;">${escapeHtml(getSubmissionStatement(m))}</p>
       <p style="font-weight:bold;margin-top:36pt;">${escapeHtml(displayYear)}</p>
     </div>
@@ -145,6 +148,43 @@ export function generateKmtcDocHtml(draft: DraftDocument, settings: AppSettings)
     ${footerLine(toRoman(rPage++))}
   `);
 
+  // LIST OF TABLES
+  if (!isProposal || draft.chapter4Tables.length > 0) {
+    parts.push(pageBreak);
+    const lotHtml = draft.chapter4Tables.length
+      ? draft.chapter4Tables
+          .map(
+            (t) =>
+              `<p style="margin:3pt 0;"><strong style="color:${tocBlue};">Table ${escapeHtml(t.number)}:</strong> ${escapeHtml(t.title)}</p>`
+          )
+          .join('\n')
+      : '<p style="font-style:italic;color:#555;">No tables added yet.</p>';
+    parts.push(`
+      <h2 style="text-align:center;font-size:${fontPt + 1}pt;text-transform:uppercase;margin-bottom:16pt;">LIST OF TABLES</h2>
+      ${lotHtml}
+      ${footerLine(toRoman(rPage++))}
+    `);
+  }
+
+  // LIST OF FIGURES
+  const figs = draft.chapter4Tables.filter((t) => t.chartType !== 'none');
+  if (!isProposal || figs.length > 0) {
+    parts.push(pageBreak);
+    const lofHtml = figs.length
+      ? figs
+          .map(
+            (t) =>
+              `<p style="margin:3pt 0;"><strong style="color:${tocBlue};">Figure ${escapeHtml(t.figureNumber)}:</strong> ${escapeHtml(t.figureCaption)}</p>`
+          )
+          .join('\n')
+      : '<p style="font-style:italic;color:#555;">No figures added yet.</p>';
+    parts.push(`
+      <h2 style="text-align:center;font-size:${fontPt + 1}pt;text-transform:uppercase;margin-bottom:16pt;">LIST OF FIGURES</h2>
+      ${lofHtml}
+      ${footerLine(toRoman(rPage++))}
+    `);
+  }
+
   // ABBREVIATIONS
   if (draft.abbreviations.length > 0) {
     const abRows = [...draft.abbreviations]
@@ -162,6 +202,20 @@ export function generateKmtcDocHtml(draft: DraftDocument, settings: AppSettings)
     }
   }
 
+  // DEFINITION OF TERMS
+  if (draft.definitions.some((d) => d.term.trim())) {
+    const defRows = draft.definitions
+      .filter((d) => d.term.trim())
+      .map((d) => `<p style="margin:4pt 0;line-height:150%;"><strong>${escapeHtml(d.term)}:</strong> ${escapeHtml(d.definition)}</p>`)
+      .join('\n');
+    parts.push(pageBreak);
+    parts.push(`
+      <h2 style="text-align:center;font-size:${fontPt + 1}pt;text-transform:uppercase;margin-bottom:16pt;">DEFINITION OF TERMS</h2>
+      ${defRows}
+      ${footerLine(toRoman(rPage++))}
+    `);
+  }
+
   // ABSTRACT (single-spaced unparagraphed block, <= 350 words)
   parts.push(pageBreak);
   const absText = draft.abstract.replace(/\s*\n+\s*/g, ' ').trim();
@@ -175,9 +229,10 @@ export function generateKmtcDocHtml(draft: DraftDocument, settings: AppSettings)
   `);
 
   // CHAPTERS (Arabic 1, 2, 3...)
+  const cleanSections = sanitizeAndOrderSections(draft.sections, m.studyType);
   for (const ch of activeChapters) {
     parts.push(pageBreak);
-    const chSections = draft.sections.filter((s) => s.chapter === ch && s.content.trim());
+    const chSections = cleanSections.filter((s) => s.chapter === ch && s.content.trim());
     const secHtml = chSections
       .map(
         (sec) => `
@@ -352,12 +407,13 @@ ${parts.join('\n')}
 </body>
 </html>`;
 
-  const baseName = (draft.fileName || m.exactTitle || 'KMTC_Document')
-    .replace(/[^a-zA-Z0-9_\- ]/g, '')
-    .trim()
-    .replace(/\s+/g, '_')
-    .slice(0, 60) || 'KMTC_Document';
+  const fileName = sanitizeExportFileName(
+    draft.fileName,
+    m.exactTitle,
+    m.studyType,
+    'doc'
+  );
 
   const blob = new Blob(['\ufeff', html], { type: 'application/msword;charset=utf-8' });
-  return { blob, fileName: `${baseName}_KMTC.doc` };
+  return { blob, fileName };
 }

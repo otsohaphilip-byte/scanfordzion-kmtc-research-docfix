@@ -15,6 +15,87 @@ export function uid(prefix = 'id'): string {
   return `${prefix}_${Math.random().toString(36).slice(2, 9)}_${Date.now().toString(36)}`;
 }
 
+/**
+ * Strips any redundant leading "Department of" so we never render
+ * "Department of Department of Clinical Medicine".
+ */
+export function stripDepartmentPrefix(dept: string | undefined | null): string {
+  let clean = String(dept ?? '').replace(/\s+/g, ' ').trim();
+  while (/^department\s+of\s+/i.test(clean)) {
+    clean = clean.replace(/^department\s+of\s+/i, '').trim();
+  }
+  return clean;
+}
+
+/**
+ * Returns a single, clean "Department of X" label with zero duplication.
+ */
+export function formatDepartmentLabel(dept: string | undefined | null, fallback = ''): string {
+  const bare = stripDepartmentPrefix(dept);
+  if (bare) return `Department of ${bare}`;
+  return fallback;
+}
+
+/**
+ * Strips raw internal parser/template artifacts (e.g., "ch1_intro", duplicate
+ * heading numbers, stray bracketed placeholders) from prose and headings.
+ */
+export function stripRawArtifacts(text: string | undefined | null): string {
+  if (!text) return '';
+  return String(text)
+    // Remove raw internal section keys like ch1_intro, ch2_lit_review, ch4_results
+    .replace(/\bch[1-5]_[a-z0-9_]+\b/gi, '')
+    // Remove raw markdown code fences if leaked from pasted output
+    .replace(/```[a-z]*\s*/gi, '')
+    .replace(/```/g, '')
+    // Collapse stray double spaces left by removals
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+/**
+ * Cleans a section heading: removes duplicate/mismatched numeric prefixes
+ * (e.g. "1.5.1 1.5.1 Specific Objectives" -> "Specific Objectives",
+ * "3.8.2 3.7.2 Data Analysis" -> "Data Analysis").
+ */
+export function cleanHeadingText(heading: string | undefined | null): string {
+  let h = stripRawArtifacts(heading);
+  // Repeatedly strip leading numeric markers like "1.", "1.5", "1.5.1", "5.1.1:"
+  let prev = '';
+  while (h !== prev) {
+    prev = h;
+    h = h
+      .replace(/^\s*(?:chapter\s+(?:one|two|three|four|five|\d+)\s*[:\-–.]?\s*)/i, '')
+      .replace(/^\s*\d+(?:\.\d+){0,3}\s*[:\-–.)]?\s*/, '')
+      .replace(/^\s*\[VERIFY:[^\]]*\]\s*/i, '')
+      .trim();
+  }
+  return h;
+}
+
+/**
+ * Sanitizes an export base filename (e.g. "Mary_Wanjiru_KMTC_Proposal").
+ */
+export function sanitizeExportFileName(
+  customName: string | undefined | null,
+  fallbackTitle: string | undefined | null,
+  studyType: string,
+  ext: 'docx' | 'doc'
+): string {
+  const raw = (customName ?? '').trim() || (fallbackTitle ?? '').trim() || `KMTC_${studyType}`;
+  // Remove any trailing .docx / .doc so user can type either with or without extension
+  const withoutExt = raw.replace(/\.(docx|doc)$/i, '').trim();
+  const safe = withoutExt
+    .replace(/[^a-zA-Z0-9_\- ]+/g, '_')
+    .trim()
+    .replace(/\s+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 72);
+  return `${safe || 'KMTC_Document'}.${ext}`;
+}
+
 export function createEmptyMetadata(defaults?: Partial<MetadataState>): MetadataState {
   const currentYear = String(new Date().getFullYear());
   return {
@@ -53,6 +134,8 @@ export function getBlueprintSections(studyType: StudyType): DocumentSection[] {
     { id: '1.3', chapter: 1, number: '1.3', heading: 'Justification', content: '' },
     { id: '1.4', chapter: 1, number: '1.4', heading: 'Research questions', content: '' },
     { id: '1.5', chapter: 1, number: '1.5', heading: 'Objectives', content: '' },
+    { id: '1.5.1', chapter: 1, number: '1.5.1', heading: 'Broad objective', content: '' },
+    { id: '1.5.2', chapter: 1, number: '1.5.2', heading: 'Specific objectives', content: '' },
     { id: '1.6', chapter: 1, number: '1.6', heading: 'Scope and limitations', content: '' },
     { id: '1.7', chapter: 1, number: '1.7', heading: 'Theoretical and conceptual framework', content: '' },
   ];
@@ -60,7 +143,8 @@ export function getBlueprintSections(studyType: StudyType): DocumentSection[] {
   const baseCh2: DocumentSection[] = [
     { id: '2.1', chapter: 2, number: '2.1', heading: 'Overview of related literature', content: '' },
     { id: '2.2', chapter: 2, number: '2.2', heading: 'Review aligned to specific objectives', content: '' },
-    { id: '2.3', chapter: 2, number: '2.3', heading: 'Summary of literature review and gaps', content: '' },
+    { id: '2.3', chapter: 2, number: '2.3', heading: 'Empirical studies and research gaps', content: '' },
+    { id: '2.4', chapter: 2, number: '2.4', heading: 'Summary of literature review', content: '' },
   ];
 
   if (studyType === 'Case Study') {
@@ -72,10 +156,12 @@ export function getBlueprintSections(studyType: StudyType): DocumentSection[] {
       { id: '3.3', chapter: 3, number: '3.3', heading: 'System inquiry and physical examination', content: '' },
       { id: '3.4', chapter: 3, number: '3.4', heading: 'Investigations and progress findings', content: '' },
       { id: '3.5', chapter: 3, number: '3.5', heading: 'Management and follow-up plan', content: '' },
-      { id: '4.1', chapter: 4, number: '4.1', heading: 'Interpretation and discussion of case findings', content: '' },
-      { id: '5.1', chapter: 5, number: '5.1', heading: 'Discussion', content: '' },
-      { id: '5.2', chapter: 5, number: '5.2', heading: 'Conclusion', content: '' },
-      { id: '5.3', chapter: 5, number: '5.3', heading: 'Recommendations', content: '' },
+      { id: '4.1', chapter: 4, number: '4.1', heading: 'Presentation of case findings', content: '' },
+      { id: '5.1', chapter: 5, number: '5.1', heading: 'Introduction', content: '' },
+      { id: '5.2', chapter: 5, number: '5.2', heading: 'Discussion', content: '' },
+      { id: '5.3', chapter: 5, number: '5.3', heading: 'Conclusions', content: '' },
+      { id: '5.4', chapter: 5, number: '5.4', heading: 'Recommendations', content: '' },
+      { id: '5.5', chapter: 5, number: '5.5', heading: 'Summary', content: '' },
     ];
   }
 
@@ -102,11 +188,223 @@ export function getBlueprintSections(studyType: StudyType): DocumentSection[] {
     ...baseCh1,
     ...baseCh2,
     ...baseCh3,
-    { id: '4.1', chapter: 4, number: '4.1', heading: 'Response rate and overview of findings', content: '' },
-    { id: '5.1', chapter: 5, number: '5.1', heading: 'Discussion', content: '' },
-    { id: '5.2', chapter: 5, number: '5.2', heading: 'Conclusion', content: '' },
-    { id: '5.3', chapter: 5, number: '5.3', heading: 'Recommendations', content: '' },
+    { id: '4.1', chapter: 4, number: '4.1', heading: 'Response rate', content: '' },
+    { id: '4.2', chapter: 4, number: '4.2', heading: 'Socio-demographic characteristics of respondents', content: '' },
+    { id: '4.3', chapter: 4, number: '4.3', heading: 'Findings aligned to specific objectives', content: '' },
+    { id: '4.4', chapter: 4, number: '4.4', heading: 'Summary of key findings', content: '' },
+    { id: '5.1', chapter: 5, number: '5.1', heading: 'Introduction', content: '' },
+    { id: '5.2', chapter: 5, number: '5.2', heading: 'Discussion', content: '' },
+    { id: '5.3', chapter: 5, number: '5.3', heading: 'Conclusions', content: '' },
+    { id: '5.4', chapter: 5, number: '5.4', heading: 'Recommendations', content: '' },
+    { id: '5.5', chapter: 5, number: '5.5', heading: 'Summary', content: '' },
   ];
+}
+
+// Preliminary/foreign headings strictly banned inside chapter bodies
+const BANNED_IN_CHAPTER_HEADING =
+  /^(?:table\s+of\s+contents?|list\s+of\s+tables?|list\s+of\s+figures?|abbreviations?\b|acronyms?\b|definition\s+of\s+terms?|abstract|declaration|dedication|acknowledgement|references?|bibliography|appendi(?:x|ces))\b/i;
+
+function parseSectionTuple(num: string): number[] {
+  return num
+    .split('.')
+    .map((p) => Number(p))
+    .filter((n) => Number.isFinite(n));
+}
+
+function compareSectionNumbers(a: string, b: string): number {
+  const pa = parseSectionTuple(a);
+  const pb = parseSectionTuple(b);
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i++) {
+    const va = pa[i] ?? -1;
+    const vb = pb[i] ?? -1;
+    if (va !== vb) return va - vb;
+  }
+  return a.localeCompare(b);
+}
+
+/**
+ * Removes preliminary/foreign headings from chapter prose (e.g. a stray
+ * TABLE OF CONTENTS, LIST OF TABLES, or another CHAPTER heading pasted
+ * inside Chapter 5).
+ */
+export function stripForeignHeadingsFromProse(content: string, chapter: number): string {
+  if (!content) return '';
+  const cleaned = stripRawArtifacts(content);
+  const lines = cleaned.split('\n');
+  const out: string[] = [];
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    // Ban standalone preliminary page headers inside chapters
+    if (
+      /^(?:TABLE\s+OF\s+CONTENTS|LIST\s+OF\s+TABLES|LIST\s+OF\s+FIGURES|ABSTRACT|DECLARATION|DEDICATION|ACKNOWLEDGEMENT|ABBREVIATIONS,\s+ACRONYMS\s+AND\s+SYMBOLS|DEFINITION\s+OF\s+TERMS)\s*$/i.test(
+        trimmed
+      )
+    ) {
+      continue;
+    }
+    // Ban a different chapter's top-level heading appearing inside this chapter
+    const foreignChMatch = trimmed.match(/^CHAPTER\s+(ONE|TWO|THREE|FOUR|FIVE|1|2|3|4|5)\b/i);
+    if (foreignChMatch) {
+      const chMap: Record<string, number> = { ONE: 1, TWO: 2, THREE: 3, FOUR: 4, FIVE: 5, '1': 1, '2': 2, '3': 3, '4': 4, '5': 5 };
+      const hit = chMap[foreignChMatch[1].toUpperCase()];
+      if (hit && hit !== chapter) continue;
+    }
+    // Fix duplicated inline subheading numbers like "1.5.1 1.5.1 Title" -> "1.5.1 Title"
+    const dedupLine = line.replace(
+      /^(\s*)(\d+(?:\.\d+){1,3})\s+\2\b/,
+      '$1$2'
+    );
+    out.push(dedupLine);
+  }
+
+  return out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+/**
+ * Enforces strict KMTC chapter separation, zero section mixing, zero duplicate
+ * headings, and sequential numbering (e.g., 1.1, 1.2, ..., 1.5.1, 1.5.2, ...
+ * 5.1, 5.2, 5.2.1, 5.3, 5.4, 5.5).
+ */
+export function sanitizeAndOrderSections(
+  rawSections: DocumentSection[],
+  studyType: StudyType
+): DocumentSection[] {
+  const activeChapters = new Set(getActiveChapters(studyType));
+  const blueprint = getBlueprintSections(studyType);
+  const byKey = new Map<string, DocumentSection>();
+
+  for (const s of rawSections) {
+    const ch = Number(s.chapter);
+    if (!Number.isFinite(ch) || ch < 1 || ch > 5) continue;
+    // Allow keeping Ch 4–5 in state if Proposal has existing data only as non-rendered, or keep active
+    if (!activeChapters.has(ch) && !s.content?.trim()) continue;
+
+    const cleanHeading = cleanHeadingText(s.heading);
+    // Hard ban: preliminary sections / foreign chapter headings inside chapters
+    if (BANNED_IN_CHAPTER_HEADING.test(cleanHeading)) continue;
+
+    // Normalize section number to always begin with its chapter number
+    let rawNum = String(s.number || s.id || '').trim();
+    // Collapse duplicate number token like "3.8.2 3.7.2"
+    const numMatch = rawNum.match(/^(\d+(?:\.\d+){0,3})/);
+    let num = numMatch ? numMatch[1] : `${ch}.1`;
+    const parts = num.split('.');
+    if (Number(parts[0]) !== ch) {
+      // Force number under its owning chapter instead of allowing cross-chapter mixing (e.g. 5.1.1 under 5.2)
+      parts[0] = String(ch);
+      num = parts.join('.');
+    }
+    // Never allow a single-integer number like "5" as a subsection; bump to "5.1"
+    if (parts.length === 1) num = `${ch}.1`;
+
+    const cleanContent = stripForeignHeadingsFromProse(s.content || '', ch);
+    const key = `${ch}:${num}`;
+    const existing = byKey.get(key);
+    if (existing) {
+      // Merge non-duplicate prose instead of creating duplicate headings
+      if (cleanContent && cleanContent !== existing.content) {
+        if (!existing.content.trim()) {
+          existing.content = cleanContent;
+        } else if (!existing.content.includes(cleanContent)) {
+          existing.content = `${existing.content}\n\n${cleanContent}`;
+        }
+      }
+      if (!existing.heading.trim() && cleanHeading) {
+        existing.heading = cleanHeading;
+      }
+    } else {
+      byKey.set(key, {
+        id: num,
+        chapter: ch,
+        number: num,
+        heading: cleanHeading || `Section ${num}`,
+        content: cleanContent,
+      });
+    }
+  }
+
+  // Ensure every blueprint section exists (without overwriting populated sections)
+  for (const bp of blueprint) {
+    const key = `${bp.chapter}:${bp.number}`;
+    if (!byKey.has(key)) {
+      byKey.set(key, { ...bp });
+    }
+  }
+
+  // Sort strictly by chapter, then numerical tuple (1.1 < 1.2 < ... < 1.5 < 1.5.1 < 1.5.2 < 1.6)
+  const ordered = Array.from(byKey.values()).sort((a, b) => {
+    if (a.chapter !== b.chapter) return a.chapter - b.chapter;
+    return compareSectionNumbers(a.number, b.number);
+  });
+
+  // Final pass: prevent impossible subsection placement (e.g., 5.2.1 before 5.2)
+  // and ensure clean parent numbering
+  const fixed: DocumentSection[] = [];
+  const lastSeenHeadingByCh = new Map<number, Set<string>>();
+
+  for (const sec of ordered) {
+    const seenHeadings = lastSeenHeadingByCh.get(sec.chapter) ?? new Set<string>();
+    const normH = sec.heading.toLowerCase().trim();
+    // Skip empty duplicate heading stubs within the same chapter
+    if (!sec.content.trim() && normH && seenHeadings.has(normH)) continue;
+    if (normH) seenHeadings.add(normH);
+    lastSeenHeadingByCh.set(sec.chapter, seenHeadings);
+    fixed.push(sec);
+  }
+
+  return fixed;
+}
+
+/**
+ * Normalizes a full DraftDocument (safe for migrating older localStorage drafts).
+ */
+export function normalizeDraft(draft: DraftDocument): DraftDocument {
+  const studyType: StudyType =
+    draft.metadata?.studyType === 'Dissertation' || draft.metadata?.studyType === 'Case Study'
+      ? draft.metadata.studyType
+      : 'Proposal';
+
+  const cleanMeta: MetadataState = {
+    ...createEmptyMetadata({ studyType }),
+    ...(draft.metadata || {}),
+    studyType,
+    department: stripDepartmentPrefix(draft.metadata?.department),
+    supervisor1Dept: stripDepartmentPrefix(draft.metadata?.supervisor1Dept),
+    supervisor2Dept: stripDepartmentPrefix(draft.metadata?.supervisor2Dept),
+    exactTitle: stripRawArtifacts(draft.metadata?.exactTitle),
+  };
+
+  // Deduplicate references A-Z cleanly
+  const { cleaned: dedupRefs } = cleanReferencesList(Array.isArray(draft.references) ? draft.references : []);
+
+  return {
+    ...draft,
+    metadata: cleanMeta,
+    abstract: stripRawArtifacts(draft.abstract).replace(/\s*\n+\s*/g, ' ').trim(),
+    dedication: stripRawArtifacts(draft.dedication),
+    acknowledgement: stripRawArtifacts(draft.acknowledgement),
+    sections: sanitizeAndOrderSections(Array.isArray(draft.sections) ? draft.sections : [], studyType),
+    references: dedupRefs,
+    appendices: {
+      workPlanTitle: draft.appendices?.workPlanTitle || 'Appendix I: Work Plan / Gantt chart',
+      workPlanColumns:
+        Array.isArray(draft.appendices?.workPlanColumns) && draft.appendices.workPlanColumns.length > 0
+          ? draft.appendices.workPlanColumns
+          : ['Month 1', 'Month 2', 'Month 3', 'Month 4', 'Month 5', 'Month 6'],
+      workPlanRows: Array.isArray(draft.appendices?.workPlanRows) ? draft.appendices.workPlanRows : [],
+      workPlanNotes: draft.appendices?.workPlanNotes,
+      uploadedWorkPlanTable: draft.appendices?.uploadedWorkPlanTable,
+      budgetTitle: draft.appendices?.budgetTitle || 'Appendix II: Estimated Budget',
+      budgetRows: Array.isArray(draft.appendices?.budgetRows) ? draft.appendices.budgetRows : [],
+      uploadedBudgetTable: draft.appendices?.uploadedBudgetTable,
+      participantInfoSheet: draft.appendices?.participantInfoSheet || '',
+      consentForm: draft.appendices?.consentForm || '',
+      approvalLetters: Array.isArray(draft.appendices?.approvalLetters) ? draft.appendices.approvalLetters : [],
+      studyAreaMaps: Array.isArray(draft.appendices?.studyAreaMaps) ? draft.appendices.studyAreaMaps : [],
+    },
+  };
 }
 
 export function createEmptyDraft(
@@ -116,7 +414,7 @@ export function createEmptyDraft(
   const now = new Date().toISOString();
   return {
     id: uid('draft'),
-    fileName: 'Untitled KMTC Draft',
+    fileName: 'Untitled_KMTC_Draft',
     pinned: false,
     createdAt: now,
     updatedAt: now,
@@ -175,8 +473,10 @@ export function countWords(text: string | undefined | null): number {
 
 export function countInTextCitations(text: string): number {
   if (!text.trim()) return 0;
-  // Matches APA parenthetical e.g. (World Health Organization, 2022) or (Mwangi et al., 2021) or Author (2020)
-  const paren = text.match(/\([A-Z][A-Za-z&.\s'-]{1,50},\s*(?:19|20)\d{2}[a-z]?(?:;\s*[A-Z][A-Za-z&.\s'-]{1,50},\s*(?:19|20)\d{2}[a-z]?)*\)/g) ?? [];
+  const paren =
+    text.match(
+      /\([A-Z][A-Za-z&.\s'-]{1,50},\s*(?:19|20)\d{2}[a-z]?(?:;\s*[A-Z][A-Za-z&.\s'-]{1,50},\s*(?:19|20)\d{2}[a-z]?)*\)/g
+    ) ?? [];
   const narrative = text.match(/\b[A-Z][A-Za-z'-]+(?:\s+et\s+al\.)?\s+\((?:19|20)\d{2}[a-z]?\)/g) ?? [];
   return paren.length + narrative.length;
 }
@@ -272,9 +572,9 @@ export function calculateSampleSize(
       manualN > 0
         ? [
             `Manual sample size specification (supervisor-approved / purposive or census lock):`,
-            N ? `Target population: N = ${N}.` : 'Target population: [VERIFY: targetPopulationN].',
+            N ? `Target population: N = ${N}.` : 'Target population: as documented in Chapter 3.3.',
             `Locked sample size: n = ${manualN} participants.`,
-            `Justification: This sample size was manually specified and locked consistently across Chapter 3, the questionnaire instructions, and Chapter 4–5 reporting.`,
+            `Justification: This sample size is manually locked and maintained consistently across the Abstract, Chapter 3, questionnaire instructions, Chapters 4–5, and Appendices.`,
           ].join('\n')
         : 'Enter a manual sample size (e.g., n = 20) to lock it across Chapter 3, Questionnaire, and Chapters 4–5.';
     return {
@@ -416,6 +716,7 @@ const JUNK_REF_PATTERNS = [
   /\b\d+\s*\(\s*\d+(\.\d+)?%\s*\)/,
   /^references?$/i,
   /^bibliography$/i,
+  /\bch[1-5]_[a-z0-9_]+\b/i,
 ];
 
 export function cleanReferencesList(rawInput: string[] | string): {
@@ -428,13 +729,14 @@ export function cleanReferencesList(rawInput: string[] | string): {
   let removedCount = 0;
 
   for (const raw of lines) {
-    const line = raw
+    const line = String(raw ?? '')
       .replace(/^[\s•\-*\d.)]+(?=[A-Z])/, '')
+      .replace(/\bch[1-5]_[a-z0-9_]+\b/gi, '')
       .replace(/\s+/g, ' ')
       .trim();
 
     if (!line || line.length < 18) {
-      if (raw.trim()) removedCount++;
+      if (String(raw ?? '').trim()) removedCount++;
       continue;
     }
     if (JUNK_REF_PATTERNS.some((pat) => pat.test(line))) {
@@ -487,7 +789,6 @@ export function computeDocStats(draft: DraftDocument): DocStats {
   const ch2MinPages = isHigherDip ? 7 : 5;
   const ch2MaxPages = 10;
 
-  // Statement of the problem evidence check: numbers/percentages or citation years
   const problemHasEvidence =
     countWords(probText) > 25 && (/\d+%|\b\d{1,3}(,\d{3})*\b|\(\w+.*\d{4}\)/.test(probText));
 
@@ -495,9 +796,9 @@ export function computeDocStats(draft: DraftDocument): DocStats {
   const inTextCitationCount = countInTextCitations(combinedBodyText);
 
   let prelimPages = 1; // Declaration
-  if (!isProposal || draft.dedication.trim()) prelimPages += 1;
-  if (!isProposal || draft.acknowledgement.trim()) prelimPages += 1;
-  prelimPages += 1; // TOC
+  prelimPages += 1; // Dedication
+  prelimPages += 1; // Acknowledgement
+  prelimPages += 1; // TOC (ONCE only)
   if (!isProposal) {
     prelimPages += 1; // List of Tables
     prelimPages += 1; // List of Figures
@@ -662,12 +963,8 @@ export function buildDynamicTOC(draft: DraftDocument): TocEntry[] {
   let rPage = 1;
 
   entries.push({ label: 'DECLARATION', level: 1, pageLabel: toRoman(rPage++) });
-  if (!isProposal || draft.dedication.trim()) {
-    entries.push({ label: 'DEDICATION', level: 1, pageLabel: toRoman(rPage++) });
-  }
-  if (!isProposal || draft.acknowledgement.trim()) {
-    entries.push({ label: 'ACKNOWLEDGEMENT', level: 1, pageLabel: toRoman(rPage++) });
-  }
+  entries.push({ label: 'DEDICATION', level: 1, pageLabel: toRoman(rPage++) });
+  entries.push({ label: 'ACKNOWLEDGEMENT', level: 1, pageLabel: toRoman(rPage++) });
   entries.push({ label: 'TABLE OF CONTENTS', level: 1, pageLabel: toRoman(rPage++) });
   if (!isProposal) {
     entries.push({ label: 'LIST OF TABLES', level: 1, pageLabel: toRoman(rPage++), isFigureOrTable: true });
@@ -679,6 +976,7 @@ export function buildDynamicTOC(draft: DraftDocument): TocEntry[] {
 
   let aPage = 1;
   const activeChapters = getActiveChapters(draft.metadata.studyType);
+  const cleanSections = sanitizeAndOrderSections(draft.sections, draft.metadata.studyType);
   const seenChapters = new Set<number>();
 
   for (const ch of activeChapters) {
@@ -690,7 +988,7 @@ export function buildDynamicTOC(draft: DraftDocument): TocEntry[] {
       pageLabel: String(aPage),
     });
 
-    const chSections = draft.sections.filter(
+    const chSections = cleanSections.filter(
       (s) => s.chapter === ch && s.content.trim().length > 0
     );
     let chWords = 0;
@@ -731,7 +1029,7 @@ export function computeMissingChecklist(draft: DraftDocument): ChecklistItem[] {
       label: 'Department, Programme & Study Site',
       detail:
         m.department && m.programmeFullName && m.studySite
-          ? `${m.department} · ${m.studySite}`
+          ? `${formatDepartmentLabel(m.department)} · ${m.studySite}`
           : 'Complete KMTC course, award level, and exact study site.',
       resolved: Boolean(m.department.trim() && m.programmeFullName.trim() && m.awardLevel.trim() && m.studySite.trim()),
       actionModal: 'metadata',
@@ -774,7 +1072,7 @@ export function computeMissingChecklist(draft: DraftDocument): ChecklistItem[] {
       label: 'Data Collection Tool / Questionnaire',
       detail: draft.questionnaire
         ? `${draft.questionnaire.sections.reduce((a, s) => a + s.questions.length, 0)} questions ready`
-        : 'Attach or generate structured questionnaire (Word, Google Forms, KoboToolbox).',
+        : 'Generate instantly from objectives or build manually (Word, Google Forms, KoboToolbox).',
       resolved: Boolean(draft.questionnaire && draft.questionnaire.sections.length > 0),
       actionModal: 'questionnaire',
       severity: 'required',
@@ -834,7 +1132,7 @@ export function computeMissingChecklist(draft: DraftDocument): ChecklistItem[] {
       detail:
         draft.appendices.studyAreaMaps.length > 0
           ? `${draft.appendices.studyAreaMaps.length} map screenshot(s) uploaded`
-          : 'Upload a real Google Maps screenshot/photo into Appendix V.',
+          : 'Upload/crop a Study Area Map image into Appendix V.',
       resolved: draft.appendices.studyAreaMaps.length > 0,
       actionModal: 'appendix',
       actionTab: 'images',

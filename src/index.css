@@ -49,8 +49,10 @@
   color: #000000;
   background-color: #ffffff;
   box-shadow: 0 4px 20px rgba(29, 24, 25, 0.14);
-  /* Proportional A4 margins: Left 40mm (1.5in / 210mm = 19%), Right/Top/Bottom 25mm (1in = 12%) */
-  padding: 8% 8% 8% 12%;
+  /* Clean, readable mobile A4 sheet padding (left-binding bias without squishing prose) */
+  padding: 28px 22px 28px 32px;
+  min-height: 440px;
+  overflow-wrap: break-word;
 }
 
 @media (min-width: 640px) {

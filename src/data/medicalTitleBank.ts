@@ -9,6 +9,7 @@ export interface TitleBankItem {
 
 export const TITLE_BANK_DEPARTMENTS: string[] = [
   'All Departments',
+  'Clinical Medicine',
   'Nursing',
   'Orthopedics',
   'Obstetrics & Midwifery',
@@ -118,4 +119,11 @@ export const MEDICAL_TITLE_BANK: TitleBankItem[] = [
   { id: 'pml-2', department: 'Pharmacy & Medical Lab', programme: 'Medical Laboratory Sciences', awardHint: 'Diploma', template: 'Pre-Analytical Sample Rejection Rates and Contributing Factors in the Clinical Laboratory at {SITE}', keywords: ['sample rejection', 'pre-analytical', 'quality', 'laboratory'] },
   { id: 'pml-3', department: 'Pharmacy & Medical Lab', programme: 'Medical Laboratory Sciences (Haematology and Blood Transfusion)', awardHint: 'Higher Diploma', template: 'Prevalence of Transfusion-Transmissible Infections Among Voluntary Blood Donors Screened at {SITE}', keywords: ['blood donor', 'tti', 'transfusion', 'haematology'] },
   { id: 'pml-4', department: 'Pharmacy & Medical Lab', programme: 'Clinical Pharmacy', awardHint: 'Higher Diploma', template: 'Factors Influencing Reporting of Adverse Drug Reactions Among Healthcare Workers Working in {SITE}', keywords: ['adr', 'pharmacovigilance', 'drug safety', 'reporting'] },
+  // Clinical Medicine (6)
+  { id: 'clm-1', department: 'Clinical Medicine', programme: 'Clinical Medicine and Surgery', awardHint: 'Diploma', template: 'Factors Influencing Compliance with Hypertension Treatment Guidelines Among Adult Outpatients Attending {SITE}', keywords: ['hypertension', 'blood pressure', 'clinical medicine', 'compliance'] },
+  { id: 'clm-2', department: 'Clinical Medicine', programme: 'Clinical Medicine and Surgery', awardHint: 'Diploma', template: 'Clinical Presentation and Early Outcomes of Peptic Ulcer Disease Among Adult Patients at {SITE}', keywords: ['peptic ulcer', 'gastritis', 'clinical medicine', 'h pylori'] },
+  { id: 'clm-3', department: 'Clinical Medicine', programme: 'Clinical Medicine and Surgery', awardHint: 'Diploma', template: 'Prevalence and Determinants of Uncontrolled Asthma Among Adults Attending Outpatient Chest Clinic at {SITE}', keywords: ['asthma', 'inhaler', 'respiratory', 'clinical medicine'] },
+  { id: 'clm-4', department: 'Clinical Medicine', programme: 'Clinical Medicine and Surgery (Family Health)', awardHint: 'Higher Diploma', template: 'Factors Associated with Late Presentation of Chronic Kidney Disease Among Adults Attending {SITE}', keywords: ['ckd', 'kidney', 'creatinine', 'clinical medicine', 'family health'] },
+  { id: 'clm-5', department: 'Clinical Medicine', programme: 'Clinical Medicine and Surgery', awardHint: 'Diploma', template: 'Patterns and Management Outcomes of Acute Gastroenteritis Among Children Under Five at {SITE}', keywords: ['diarrhoea', 'gastroenteritis', 'ors', 'zinc', 'clinical medicine'] },
+  { id: 'clm-6', department: 'Clinical Medicine', programme: 'Clinical Medicine and Surgery (Orthopaedics and Trauma)', awardHint: 'Higher Diploma', template: 'Factors Influencing Antibiotic Prophylaxis Adherence in Open Fracture Management at {SITE}', keywords: ['open fracture', 'antibiotic prophylaxis', 'trauma', 'clinical medicine'] },
 ];

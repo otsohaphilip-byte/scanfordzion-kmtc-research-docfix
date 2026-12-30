@@ -22,10 +22,13 @@ import {
   KMTC_INSTITUTION,
   buildDynamicTOC,
   cleanReferencesList,
+  formatDepartmentLabel,
   getActiveChapters,
   getChapterHeading,
   getDeclarationStatement,
   getSubmissionStatement,
+  sanitizeAndOrderSections,
+  sanitizeExportFileName,
   syncField,
 } from './kmtcRules';
 import { renderChapter4ChartToPng } from './chartToPng';
@@ -250,7 +253,7 @@ export async function generateKmtcDocx(
     new Paragraph({
       spacing: { after: 900 },
       alignment: AlignmentType.CENTER,
-      children: [makeRun(`Department of ${syncField(meta.department, 'department')}`)],
+      children: [makeRun(formatDepartmentLabel(meta.department, 'Department of [VERIFY: department]'))],
     }),
     new Paragraph({
       alignment: AlignmentType.CENTER,
@@ -539,13 +542,14 @@ export async function generateKmtcDocx(
   // ========================
   const mainChildren: Array<Paragraph | Table> = [];
   const activeChapters = getActiveChapters(meta.studyType);
+  const cleanSections = sanitizeAndOrderSections(draft.sections, meta.studyType);
 
   for (let idx = 0; idx < activeChapters.length; idx++) {
     const ch = activeChapters[idx];
     if (idx > 0) mainChildren.push(new Paragraph({ children: [new PageBreak()] }));
     mainChildren.push(makeChapterTitle(getChapterHeading(ch, meta.studyType)));
 
-    const chSections = draft.sections.filter(
+    const chSections = cleanSections.filter(
       (s) => s.chapter === ch && s.content.trim().length > 0
     );
 
@@ -849,11 +853,12 @@ export async function generateKmtcDocx(
   });
 
   const blob = await Packer.toBlob(doc);
-  const safeName = (draft.metadata.exactTitle || draft.fileName || 'KMTC_Document')
-    .replace(/[^a-zA-Z0-9]+/g, '_')
-    .replace(/^_+|_+$/g, '')
-    .slice(0, 60);
-  const fileName = `${safeName || 'KMTC_Document'}_${meta.studyType.replace(/\s+/g, '')}_KMTC2024.docx`;
+  const fileName = sanitizeExportFileName(
+    draft.fileName,
+    draft.metadata.exactTitle,
+    meta.studyType,
+    'docx'
+  );
 
   return { blob, fileName };
 }

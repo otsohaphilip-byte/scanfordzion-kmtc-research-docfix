@@ -20,10 +20,13 @@ import {
   buildDynamicTOC,
   cleanReferencesList,
   countWords,
+  formatDepartmentLabel,
   getActiveChapters,
   getChapterHeading,
   getDeclarationStatement,
   getSubmissionStatement,
+  sanitizeAndOrderSections,
+  sanitizeExportFileName,
   toRoman,
 } from '../lib/kmtcRules';
 import { generateKmtcDocx } from '../lib/docxExport';
@@ -38,6 +41,7 @@ interface DocumentPreviewProps {
   onTogglePreviewMode: () => void;
   onToggleTocNumbers: () => void;
   onUpdateDraft: (updater: (prev: DraftDocument) => DraftDocument) => void;
+  onRenameFile?: (name: string) => void;
   onOpenModal: (m: ActiveModal, initialTab?: string) => void;
   onExported?: (label: string) => void;
 }
@@ -49,6 +53,7 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
   onTogglePreviewMode,
   onToggleTocNumbers,
   onUpdateDraft,
+  onRenameFile,
   onOpenModal,
   onExported,
 }) => {
@@ -61,9 +66,15 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
   const toc = buildDynamicTOC(draft);
   const { cleaned: refs } = cleanReferencesList(draft.references);
   const activeChapters = getActiveChapters(m.studyType);
+  const cleanSections = sanitizeAndOrderSections(draft.sections, m.studyType);
   const tocBlue = settings.tocNumberColorHex || '#2B6CB0';
   const displayYear = m.submissionDate.trim() || m.year || String(new Date().getFullYear());
   const abstractWords = countWords(draft.abstract);
+  const previewDocxName = sanitizeExportFileName(draft.fileName, m.exactTitle, m.studyType, 'docx');
+  const budgetTotal = draft.appendices.budgetRows.reduce(
+    (sum, r) => sum + (Number(r.unitCost) || 0) * (Number(r.quantity) || 0),
+    0
+  );
 
   const renderField = (val: string | undefined | null, fallbackPrompt: string) => {
     const cleaned = (val ?? '').trim();
@@ -206,6 +217,31 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
           </div>
         </div>
 
+        <div className="mt-2.5 flex flex-wrap items-center gap-2 border-t border-stone-100 pt-2.5">
+          <label className="flex min-w-[200px] flex-1 items-center gap-2 text-[11px] font-semibold text-[#655B5D]">
+            <span className="shrink-0 whitespace-nowrap">Rename Document:</span>
+            <input
+              type="text"
+              value={draft.fileName}
+              onChange={(e) => {
+                const next = e.target.value;
+                if (onRenameFile) onRenameFile(next);
+                else
+                  onUpdateDraft((prev) => ({
+                    ...prev,
+                    fileName: next,
+                    updatedAt: new Date().toISOString(),
+                  }));
+              }}
+              placeholder="e.g., Mary_Wanjiru_KMTC_Proposal"
+              className="min-h-[34px] w-full rounded-lg border border-stone-300 bg-[#FAF8F6] px-2.5 text-xs font-normal text-[#1D1819] focus:border-[#6D1B2A] focus:bg-white focus:outline-none"
+            />
+          </label>
+          <span className="text-[10px] font-mono text-[#655B5D] truncate max-w-[220px]" title={previewDocxName}>
+            → {previewDocxName}
+          </span>
+        </div>
+
         <p className="mt-2 text-[11px] text-[#655B5D]">
           {previewMode === 'wps'
             ? 'A4 continuous sheets · Times New Roman 12pt · Left 1.5 in / Others 1 in · Prelims Roman (i, ii, iii) · Chapters Arabic (1, 2, 3) · Single-spaced Abstract.'
@@ -256,7 +292,7 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
                 <strong className="text-[#1D1819]">Admission No.:</strong> {m.admissionNumber || 'Not set'}
               </div>
               <div className="rounded-xl bg-[#FAF8F6] p-2.5">
-                <strong className="text-[#1D1819]">Department:</strong> {m.department || 'Not set'}
+                <strong className="text-[#1D1819]">Department:</strong> {m.department.trim() ? formatDepartmentLabel(m.department) : 'Not set'}
               </div>
               <div className="rounded-xl bg-[#FAF8F6] p-2.5">
                 <strong className="text-[#1D1819]">Study Site:</strong> {m.studySite || 'Not set'}
@@ -300,7 +336,7 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
           </div>
 
           {activeChapters.map((ch) => {
-            const chSecs = draft.sections.filter((s) => s.chapter === ch);
+            const chSecs = cleanSections.filter((s) => s.chapter === ch);
             return (
               <div key={ch} className="rounded-2xl border border-stone-200 bg-white p-4 space-y-3">
                 <h3 className="text-sm font-bold text-[#6D1B2A]">
@@ -370,7 +406,9 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
                   {m.campus.trim() ? `${KMTC_INSTITUTION} — ${m.campus.trim()}` : KMTC_INSTITUTION}
                 </p>
                 <p>
-                  Department of {renderField(m.department, 'department name')}
+                  {m.department.trim()
+                    ? formatDepartmentLabel(m.department)
+                    : renderField('', 'Department of [Your Department]')}
                 </p>
               </div>
               <p className="max-w-md leading-normal text-[12pt]">
@@ -474,14 +512,26 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
             <PageFooter label={toRoman(rPage++)} />
           </div>
 
-          {!isProposal && (
+          {/* List of Tables (separate Roman page) */}
+          {(!isProposal || draft.chapter4Tables.length > 0) && (
             <div className={sheetClass}>
-              <h2 className="mb-4 text-center text-[13pt] font-bold uppercase">LIST OF TABLES & FIGURES</h2>
+              <h2 className="mb-4 text-center text-[13pt] font-bold uppercase">LIST OF TABLES</h2>
               {draft.chapter4Tables.map((t) => (
                 <p key={t.id} className="mb-1.5 text-[11pt]">
                   <strong style={{ color: tocBlue }}>Table {t.number}:</strong> {t.title}
                 </p>
               ))}
+              {draft.chapter4Tables.length === 0 && (
+                <p className="text-xs italic text-stone-500">No tables added yet.</p>
+              )}
+              <PageFooter label={toRoman(rPage++)} />
+            </div>
+          )}
+
+          {/* List of Figures (separate Roman page) */}
+          {(!isProposal || draft.chapter4Tables.some((t) => t.chartType !== 'none')) && (
+            <div className={sheetClass}>
+              <h2 className="mb-4 text-center text-[13pt] font-bold uppercase">LIST OF FIGURES</h2>
               {draft.chapter4Tables
                 .filter((t) => t.chartType !== 'none')
                 .map((t) => (
@@ -489,10 +539,49 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
                     <strong style={{ color: tocBlue }}>Figure {t.figureNumber}:</strong> {t.figureCaption}
                   </p>
                 ))}
-              {draft.chapter4Tables.length === 0 && (
-                <p className="text-xs italic text-stone-500">No tables or figures added yet.</p>
+              {!draft.chapter4Tables.some((t) => t.chartType !== 'none') && (
+                <p className="text-xs italic text-stone-500">No figures added yet.</p>
               )}
-              <PageFooter label={`${toRoman(rPage++)}–${toRoman(rPage++)}`} />
+              <PageFooter label={toRoman(rPage++)} />
+            </div>
+          )}
+
+          {/* Abbreviations, Acronyms and Symbols */}
+          {draft.abbreviations.some((a) => a.term.trim()) && (
+            <div className={sheetClass}>
+              <h2 className="mb-4 text-center text-[13pt] font-bold uppercase">
+                ABBREVIATIONS, ACRONYMS AND SYMBOLS
+              </h2>
+              <div className="space-y-1.5 text-[11pt]">
+                {[...draft.abbreviations]
+                  .filter((a) => a.term.trim())
+                  .sort((a, b) => a.term.localeCompare(b.term))
+                  .map((a) => (
+                    <p key={a.id}>
+                      <strong>{a.term}</strong> — {a.meaning}
+                    </p>
+                  ))}
+              </div>
+              <PageFooter label={toRoman(rPage++)} />
+            </div>
+          )}
+
+          {/* Definition of Operational Terms */}
+          {draft.definitions.some((d) => d.term.trim()) && (
+            <div className={sheetClass}>
+              <h2 className="mb-4 text-center text-[13pt] font-bold uppercase">
+                DEFINITION OF TERMS
+              </h2>
+              <div className="space-y-2 text-[11pt] leading-[1.6]">
+                {draft.definitions
+                  .filter((d) => d.term.trim())
+                  .map((d) => (
+                    <p key={d.id}>
+                      <strong>{d.term}:</strong> {d.definition}
+                    </p>
+                  ))}
+              </div>
+              <PageFooter label={toRoman(rPage++)} />
             </div>
           )}
 
@@ -523,7 +612,7 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
 
           {/* Main Chapters (Arabic 1, 2, 3...) */}
           {activeChapters.map((ch) => {
-            const chSections = draft.sections.filter((s) => s.chapter === ch && s.content.trim());
+            const chSections = cleanSections.filter((s) => s.chapter === ch && s.content.trim());
             return (
               <div key={ch} className={sheetClass}>
                 <h2 className="mb-5 text-center text-[13pt] font-bold uppercase">
@@ -703,6 +792,50 @@ export const DocumentPreview: React.FC<DocumentPreviewProps> = ({
             )}
             <PageFooter label="App. I" />
           </div>
+
+          {/* Appendix II: Estimated Budget */}
+          {draft.appendices.budgetRows.length > 0 && (
+            <div className={sheetClass}>
+              <h2 className="mb-4 text-center text-[13pt] font-bold uppercase">
+                {draft.appendices.budgetTitle || 'APPENDIX II: ESTIMATED BUDGET'}
+              </h2>
+              <table className="w-full border-collapse border border-black text-[10.5pt]">
+                <thead>
+                  <tr className="bg-stone-100">
+                    <th className="border border-black px-2 py-1 text-left">Item</th>
+                    <th className="border border-black px-2 py-1 text-right">Unit (KES)</th>
+                    <th className="border border-black px-2 py-1 text-right">Qty</th>
+                    <th className="border border-black px-2 py-1 text-right">Total (KES)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {draft.appendices.budgetRows.map((r) => (
+                    <tr key={r.id}>
+                      <td className="border border-black px-2 py-1">{r.item}</td>
+                      <td className="border border-black px-2 py-1 text-right tabular-nums">
+                        {(Number(r.unitCost) || 0).toLocaleString()}
+                      </td>
+                      <td className="border border-black px-2 py-1 text-right tabular-nums">
+                        {Number(r.quantity) || 0}
+                      </td>
+                      <td className="border border-black px-2 py-1 text-right tabular-nums">
+                        {((Number(r.unitCost) || 0) * (Number(r.quantity) || 0)).toLocaleString()}
+                      </td>
+                    </tr>
+                  ))}
+                  <tr className="font-bold">
+                    <td colSpan={3} className="border border-black px-2 py-1 text-right">
+                      Grand Total (KES)
+                    </td>
+                    <td className="border border-black px-2 py-1 text-right tabular-nums">
+                      {budgetTotal.toLocaleString()}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+              <PageFooter label="App. II" />
+            </div>
+          )}
 
           {/* Study Area Maps (bounded <= 15.2 cm) */}
           {draft.appendices.studyAreaMaps.map((mapImg, i) => (

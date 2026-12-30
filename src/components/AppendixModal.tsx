@@ -23,6 +23,7 @@ export const AppendixModal: React.FC<AppendixModalProps> = ({
     t === 'budget' || t === 'consent' || t === 'images' ? t : 'gantt';
   const [app, setApp] = useState<AppendicesState>({ ...draft.appendices });
   const [tab, setTab] = useState<AppendixTab>(() => validTab(initialTab));
+  const [croppingIndex, setCroppingIndex] = useState<number | null>(null);
 
   const budgetTotal = app.budgetRows.reduce(
     (sum, r) => sum + (Number(r.unitCost) || 0) * (Number(r.quantity) || 0),
@@ -421,15 +422,15 @@ export const AppendixModal: React.FC<AppendixModalProps> = ({
 
         {tab === 'images' && (
           <div className="space-y-5">
-            <div className="rounded-2xl border border-stone-200 bg-[#FAF8F6] p-4">
-              <div className="flex items-start justify-between gap-3">
+            <div className="rounded-2xl border border-stone-200 bg-[#FAF8F6] p-4 space-y-3">
+              <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <h3 className="flex items-center gap-1.5 text-sm font-semibold text-[#1D1819]">
                     <MapPin className="h-4 w-4 text-[#6D1B2A]" />
                     Map of the Study Area (Appendix V)
                   </h3>
                   <p className="mt-1 text-xs text-[#655B5D]">
-                    Upload your real Google Maps screenshot or photo. Never fabricated; placed full-width on its own titled page.
+                    Upload and crop your real map screenshot or photo. Placed cleanly on its own titled page (max 15.2 cm wide).
                   </p>
                 </div>
                 <label className="inline-flex min-h-[44px] shrink-0 cursor-pointer items-center gap-1.5 rounded-xl bg-[#6D1B2A] px-3.5 text-xs font-semibold text-white">
@@ -443,29 +444,60 @@ export const AppendixModal: React.FC<AppendixModalProps> = ({
                   />
                 </label>
               </div>
+
+              <StudyMapHelperBox studySite={draft.metadata.studySite} />
+
               {app.studyAreaMaps.length > 0 && (
-                <div className="mt-3 grid grid-cols-2 gap-3">
+                <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
                   {app.studyAreaMaps.map((m, i) => (
-                    <div key={i} className="relative overflow-hidden rounded-xl border border-stone-200 bg-white">
-                      <img src={m.dataUrl} alt={m.fileName} className="h-32 w-full object-cover" />
-                      <div className="flex items-center justify-between px-2 py-1.5 text-[11px]">
+                    <div key={i} className="overflow-hidden rounded-xl border border-stone-200 bg-white">
+                      <img src={m.dataUrl} alt={m.fileName} className="h-36 w-full object-contain bg-stone-50" />
+                      <div className="flex items-center justify-between gap-2 px-2.5 py-2 text-[11px]">
                         <span className="truncate">{m.fileName}</span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setApp((p) => ({
-                              ...p,
-                              studyAreaMaps: p.studyAreaMaps.filter((_, idx) => idx !== i),
-                            }))
-                          }
-                          className="text-red-700"
-                        >
-                          Remove
-                        </button>
+                        <div className="flex shrink-0 items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setCroppingIndex(i)}
+                            className="font-semibold text-[#6D1B2A] hover:underline"
+                          >
+                            Crop
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setApp((p) => ({
+                                ...p,
+                                studyAreaMaps: p.studyAreaMaps.filter((_, idx) => idx !== i),
+                              }))
+                            }
+                            className="text-red-700"
+                          >
+                            Remove
+                          </button>
+                        </div>
                       </div>
                     </div>
                   ))}
                 </div>
+              )}
+
+              {croppingIndex !== null && app.studyAreaMaps[croppingIndex] && (
+                <MapCropperPanel
+                  image={app.studyAreaMaps[croppingIndex]}
+                  onCancel={() => setCroppingIndex(null)}
+                  onApply={(croppedDataUrl) => {
+                    const idx = croppingIndex;
+                    setApp((p) => ({
+                      ...p,
+                      studyAreaMaps: p.studyAreaMaps.map((item, i) =>
+                        i === idx
+                          ? { ...item, dataUrl: croppedDataUrl, mimeType: 'image/png' }
+                          : item
+                      ),
+                    }));
+                    setCroppingIndex(null);
+                  }}
+                />
               )}
             </div>
 
@@ -520,5 +552,186 @@ export const AppendixModal: React.FC<AppendixModalProps> = ({
         )}
       </div>
     </ModalShell>
+  );
+};
+
+/* ============ OPTIONAL MAPS STATIC/EMBED SUPPORT (CLEAR FALLBACK WHEN NO KEY) ============ */
+const StudyMapHelperBox: React.FC<{ studySite: string }> = ({ studySite }) => {
+  const apiKey = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined)?.trim() || '';
+  const query = encodeURIComponent(studySite.trim() || 'Kenya');
+
+  if (!apiKey) {
+    return (
+      <div className="rounded-xl border border-[#C5A059]/45 bg-[#FBF6EB] p-3 text-xs text-[#543E14] leading-relaxed">
+        <strong>Map upload mode active:</strong> No optional Google Maps API key is configured for this deployment.
+        Take a clean screenshot of <strong>{studySite.trim() || 'your study site'}</strong> in Google Maps and upload it above — then use the built-in <strong>Crop</strong> button to frame the exact facility boundary.
+      </div>
+    );
+  }
+
+  const embedUrl = `https://www.google.com/maps/embed/v1/place?key=${encodeURIComponent(apiKey)}&q=${query}`;
+  const staticUrl = `https://maps.googleapis.com/maps/api/staticmap?center=${query}&zoom=14&size=640x400&scale=2&markers=color:red%7C${query}&key=${encodeURIComponent(apiKey)}`;
+
+  return (
+    <div className="space-y-2 rounded-xl border border-stone-200 bg-white p-3">
+      <div className="text-xs font-semibold text-[#1D1819]">
+        Optional Live Map Preview: {studySite.trim() || 'Kenya'}
+      </div>
+      <iframe
+        title="Study Area Map Embed"
+        src={embedUrl}
+        loading="lazy"
+        referrerPolicy="no-referrer-when-downgrade"
+        className="h-48 w-full rounded-lg border border-stone-200"
+      />
+      <p className="text-[11px] text-[#655B5D]">
+        For .docx export compatibility, upload a saved PNG/JPG map image above (or right-click the static map link below to save and upload it).{' '}
+        <a href={staticUrl} target="_blank" rel="noopener noreferrer" className="font-semibold text-[#6D1B2A] underline">
+          Open Static Map Image
+        </a>
+      </p>
+    </div>
+  );
+};
+
+/* ============ BUILT-IN CLIENT-SIDE CANVAS MAP CROPPER ============ */
+const MapCropperPanel: React.FC<{
+  image: UploadedImageAppendix;
+  onCancel: () => void;
+  onApply: (dataUrl: string) => void;
+}> = ({ image, onCancel, onApply }) => {
+  const [zoom, setZoom] = useState(1);
+  const [panX, setPanX] = useState(0); // -50..50
+  const [panY, setPanY] = useState(0); // -50..50
+  const [aspect, setAspect] = useState<'16:10' | '4:3' | '1:1'>('4:3');
+
+  const handleApplyCrop = () => {
+    const img = new Image();
+    img.onload = () => {
+      const targetW = aspect === '1:1' ? 800 : 960;
+      const targetH = aspect === '1:1' ? 800 : aspect === '16:10' ? 600 : 720;
+      const canvas = document.createElement('canvas');
+      canvas.width = targetW;
+      canvas.height = targetH;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(0, 0, targetW, targetH);
+
+      // Compute visible crop window in source coordinates
+      const natW = img.naturalWidth || 800;
+      const natH = img.naturalHeight || 600;
+      const targetRatio = targetW / targetH;
+      let baseW = natW;
+      let baseH = natW / targetRatio;
+      if (baseH > natH) {
+        baseH = natH;
+        baseW = natH * targetRatio;
+      }
+
+      const cropW = baseW / zoom;
+      const cropH = baseH / zoom;
+      const maxShiftX = (natW - cropW) / 2;
+      const maxShiftY = (natH - cropH) / 2;
+      const sx = Math.max(0, Math.min(natW - cropW, (natW - cropW) / 2 + (panX / 50) * maxShiftX));
+      const sy = Math.max(0, Math.min(natH - cropH, (natH - cropH) / 2 + (panY / 50) * maxShiftY));
+
+      ctx.drawImage(img, sx, sy, cropW, cropH, 0, 0, targetW, targetH);
+      onApply(canvas.toDataURL('image/png'));
+    };
+    img.src = image.dataUrl;
+  };
+
+  const previewAspectClass =
+    aspect === '16:10' ? 'aspect-[16/10]' : aspect === '1:1' ? 'aspect-square max-w-[260px]' : 'aspect-[4/3]';
+
+  return (
+    <div className="space-y-3 rounded-2xl border border-[#6D1B2A]/30 bg-white p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-xs font-bold text-[#6D1B2A]">Crop Map: {image.fileName}</span>
+        <div className="flex gap-1">
+          {(['4:3', '16:10', '1:1'] as const).map((a) => (
+            <button
+              key={a}
+              type="button"
+              onClick={() => setAspect(a)}
+              className={`rounded-md px-2.5 py-1 text-[11px] font-semibold ${
+                aspect === a ? 'bg-[#6D1B2A] text-white' : 'bg-stone-100 text-[#655B5D]'
+              }`}
+            >
+              {a}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className={`relative mx-auto w-full overflow-hidden rounded-lg border border-stone-300 bg-stone-100 ${previewAspectClass}`}>
+        <img
+          src={image.dataUrl}
+          alt="Crop preview"
+          className="h-full w-full object-cover"
+          style={{
+            transform: `scale(${zoom}) translate(${-panX * 0.4}%, ${-panY * 0.4}%)`,
+            transformOrigin: 'center center',
+          }}
+        />
+      </div>
+
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 text-[11px]">
+        <label className="block">
+          <span className="font-semibold text-[#1D1819]">Zoom ({zoom.toFixed(1)}×)</span>
+          <input
+            type="range"
+            min={1}
+            max={3}
+            step={0.1}
+            value={zoom}
+            onChange={(e) => setZoom(Number(e.target.value))}
+            className="w-full accent-[#6D1B2A]"
+          />
+        </label>
+        <label className="block">
+          <span className="font-semibold text-[#1D1819]">Left / Right</span>
+          <input
+            type="range"
+            min={-50}
+            max={50}
+            step={2}
+            value={panX}
+            onChange={(e) => setPanX(Number(e.target.value))}
+            className="w-full accent-[#6D1B2A]"
+          />
+        </label>
+        <label className="block">
+          <span className="font-semibold text-[#1D1819]">Up / Down</span>
+          <input
+            type="range"
+            min={-50}
+            max={50}
+            step={2}
+            value={panY}
+            onChange={(e) => setPanY(Number(e.target.value))}
+            className="w-full accent-[#6D1B2A]"
+          />
+        </label>
+      </div>
+
+      <div className="flex justify-end gap-2">
+        <button
+          type="button"
+          onClick={onCancel}
+          className="min-h-[38px] rounded-lg border border-stone-300 bg-white px-3 text-xs font-medium"
+        >
+          Cancel
+        </button>
+        <button
+          type="button"
+          onClick={handleApplyCrop}
+          className="min-h-[38px] rounded-lg bg-[#6D1B2A] px-4 text-xs font-semibold text-white"
+        >
+          Apply Crop
+        </button>
+      </div>
+    </div>
   );
 };

@@ -1,8 +1,16 @@
 import React, { useState } from 'react';
-import { Upload, FileText, Loader2, CheckCircle2, CircleAlert, AlertTriangle } from 'lucide-react';
+import { Upload, FileText, Loader2, CheckCircle2, CircleAlert, AlertTriangle, Sparkles, Zap } from 'lucide-react';
 import { ActiveModal, ChecklistItem, DraftDocument } from '../types/kmtc';
-import { extractLocalDraftFromText, parseUploadedFile } from '../lib/fileParser';
-import { cleanReferencesList, computeMissingChecklist, uid } from '../lib/kmtcRules';
+import { extractLocalDraftFromText, parseUploadedFile, ParsedUploadResult } from '../lib/fileParser';
+import {
+  cleanReferencesList,
+  computeMissingChecklist,
+  sanitizeAndOrderSections,
+  stripDepartmentPrefix,
+  stripForeignHeadingsFromProse,
+  stripRawArtifacts,
+  uid,
+} from '../lib/kmtcRules';
 import { safeFetchJson } from '../lib/safeJson';
 
 interface UploadPanelProps {
@@ -33,11 +41,13 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
   onOpenModal,
 }) => {
   const [busy, setBusy] = useState(false);
+  const [aiScanning, setAiScanning] = useState(false);
   const [progressPct, setProgressPct] = useState<number>(0);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const [warning, setWarning] = useState('');
   const [scanSummary, setScanSummary] = useState('');
+  const [lastParsed, setLastParsed] = useState<ParsedUploadResult | null>(null);
 
   const applyExtractedData = (
     fileName: string,
@@ -50,16 +60,23 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
     onImportComplete((prev) => {
       const m = (data.metadata || {}) as Record<string, unknown>;
       const nextMeta = { ...prev.metadata };
-      const copyIfPresent = <K extends keyof typeof nextMeta>(key: K, val: unknown) => {
+      const copyIfPresent = <K extends keyof typeof nextMeta>(
+        key: K,
+        val: unknown,
+        stripDept = false
+      ) => {
         if (typeof val === 'string' && val.trim()) {
-          (nextMeta[key] as unknown) = val.trim();
+          const cleaned = stripDept
+            ? stripDepartmentPrefix(val)
+            : stripRawArtifacts(val);
+          if (cleaned) (nextMeta[key] as unknown) = cleaned;
         }
       };
 
       copyIfPresent('studentName', m.studentName);
       copyIfPresent('admissionNumber', m.admissionNumber);
       copyIfPresent('campus', m.campus);
-      copyIfPresent('department', m.department);
+      copyIfPresent('department', m.department, true);
       copyIfPresent('programmeFullName', m.programmeFullName);
       copyIfPresent('awardLevel', m.awardLevel);
       copyIfPresent('cadreTerm', m.cadreTerm);
@@ -69,52 +86,63 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
       copyIfPresent('calculatedSampleN', m.calculatedSampleN);
       copyIfPresent('submissionDate', m.submissionDate);
       copyIfPresent('supervisor1Name', m.supervisor1Name);
-      copyIfPresent('supervisor1Dept', m.supervisor1Dept);
+      copyIfPresent('supervisor1Dept', m.supervisor1Dept, true);
       copyIfPresent('supervisor2Name', m.supervisor2Name);
-      copyIfPresent('supervisor2Dept', m.supervisor2Dept);
+      copyIfPresent('supervisor2Dept', m.supervisor2Dept, true);
 
       if (m.studyType === 'Proposal' || m.studyType === 'Dissertation' || m.studyType === 'Case Study') {
         nextMeta.studyType = m.studyType;
       }
 
-      const nextSections = [...prev.sections];
-      if (Array.isArray(data.sections)) {
-        data.sections.forEach((sec, idx) => {
-          if (!sec?.content?.trim()) return;
-          const ch = Number(sec.chapter) || 1;
-          const num = sec.id || `${ch}.${idx + 1}`;
-          const foundIdx = nextSections.findIndex(
-            (s) =>
-              s.id === num ||
-              s.number === num ||
-              (s.chapter === ch && s.heading.toLowerCase() === (sec.heading || '').toLowerCase())
-          );
-          if (foundIdx >= 0) {
-            nextSections[foundIdx] = { ...nextSections[foundIdx], content: sec.content.trim() };
-          } else {
-            nextSections.push({
-              id: uid('sec'),
-              chapter: ch,
-              number: num,
-              heading: sec.heading || 'Section',
-              content: sec.content.trim(),
-            });
-          }
-        });
-      }
+      const incomingSections = Array.isArray(data.sections)
+        ? data.sections
+            .filter((sec) => sec && typeof sec.content === 'string' && sec.content.trim().length > 0)
+            .map((sec, idx) => {
+              const ch = Math.max(1, Math.min(5, Number(sec.chapter) || 1));
+              const num = sec.id || `${ch}.${idx + 1}`;
+              return {
+                id: num,
+                chapter: ch,
+                number: num,
+                heading: stripRawArtifacts(sec.heading || `Section ${num}`),
+                content: stripForeignHeadingsFromProse(sec.content || '', ch),
+              };
+            })
+        : [];
 
-      const cleanRefs = Array.isArray(data.references)
-        ? cleanReferencesList(data.references).cleaned
+      const mergedRawSections = [...prev.sections];
+      incomingSections.forEach((sec) => {
+        const idx = mergedRawSections.findIndex(
+          (x) => x.chapter === sec.chapter && (x.number === sec.number || x.id === sec.id)
+        );
+        if (idx >= 0) {
+          mergedRawSections[idx] = { ...mergedRawSections[idx], heading: sec.heading || mergedRawSections[idx].heading, content: sec.content };
+        } else {
+          mergedRawSections.push(sec);
+        }
+      });
+
+      const nextSections = sanitizeAndOrderSections(mergedRawSections, nextMeta.studyType);
+
+      const cleanRefs = Array.isArray(data.references) && data.references.length > 0
+        ? cleanReferencesList([...prev.references, ...data.references]).cleaned
         : prev.references;
+
+      // Preserve existing Budget/Gantt unless strictly classified as Budget/Gantt
+      const nextAppendices = { ...prev.appendices };
+      if (budgetTable) nextAppendices.uploadedBudgetTable = budgetTable;
+      if (ganttTable) nextAppendices.uploadedWorkPlanTable = ganttTable;
 
       return {
         ...prev,
-        fileName,
+        fileName: prev.fileName && prev.fileName !== 'Untitled_KMTC_Draft' && prev.fileName !== 'Untitled KMTC Draft'
+          ? prev.fileName
+          : fileName.replace(/\.(docx|doc|pdf|txt|md)$/i, ''),
         metadata: nextMeta,
-        abstract: data.abstract?.trim() || prev.abstract,
+        abstract: data.abstract?.trim() ? stripRawArtifacts(data.abstract).replace(/\s*\n+\s*/g, ' ').trim() : prev.abstract,
         keywords: data.keywords?.trim() || prev.keywords,
-        dedication: data.dedication?.trim() || prev.dedication,
-        acknowledgement: data.acknowledgement?.trim() || prev.acknowledgement,
+        dedication: data.dedication?.trim() ? stripRawArtifacts(data.dedication) : prev.dedication,
+        acknowledgement: data.acknowledgement?.trim() ? stripRawArtifacts(data.acknowledgement) : prev.acknowledgement,
         specificObjectives:
           Array.isArray(data.specificObjectives) && data.specificObjectives.length > 0
             ? data.specificObjectives
@@ -136,12 +164,8 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
               }))
             : prev.definitions,
         sections: nextSections,
-        references: cleanRefs.length > 0 ? cleanRefs : prev.references,
-        appendices: {
-          ...prev.appendices,
-          uploadedBudgetTable: budgetTable ?? prev.appendices.uploadedBudgetTable,
-          uploadedWorkPlanTable: ganttTable ?? prev.appendices.uploadedWorkPlanTable,
-        },
+        references: cleanRefs,
+        appendices: nextAppendices,
         uploadedRawText: rawText || prev.uploadedRawText,
         detectedIssues: Array.isArray(data.detectedIssues) ? data.detectedIssues : prev.detectedIssues,
         updatedAt: new Date().toISOString(),
@@ -150,46 +174,16 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
 
     const tableMsg =
       tablesCount > 0
-        ? ` Preserved ${tablesCount} exact table(s)${ganttTable ? ' (Gantt chart detected)' : ''}${budgetTable ? ' (Budget detected)' : ''}.`
+        ? ` Found ${tablesCount} table(s)${ganttTable ? ' · Gantt chart preserved' : ''}${budgetTable ? ' · Budget preserved' : ''}.`
         : '';
     return tableMsg;
   };
 
-  const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setBusy(true);
-    setProgressPct(10);
+  const runOptionalAiScan = async (parsed: ParsedUploadResult, tableMsg = '') => {
+    setAiScanning(true);
     setError('');
-    setWarning('');
-    setScanSummary('');
-    setStatus(`Reading ${file.name}…`);
-
+    setStatus('Running optional deep AI structure polish…');
     try {
-      const parsed = await parseUploadedFile(file, (label, pct) => {
-        setStatus(label);
-        if (typeof pct === 'number') setProgressPct(Math.min(80, Math.max(10, Math.round(pct * 0.75))));
-      });
-
-      if (parsed.warning) {
-        setWarning(parsed.warning);
-      }
-
-      // 1) Immediately run deterministic local extraction so state & checklist update even if offline
-      const localData = extractLocalDraftFromText(parsed.rawText, parsed.fileName);
-      const tableMsg = applyExtractedData(
-        parsed.fileName,
-        parsed.rawText,
-        parsed.tables.length,
-        parsed.budgetTable,
-        parsed.ganttTable,
-        localData
-      );
-
-      // 2) Try server-side structured scanner for deeper extraction (wrapped with safeFetchJson — never crashes on bad JSON)
-      setProgressPct(82);
-      setStatus(`Running deep KMTC structure scan (${parsed.extractionMethod})…`);
-
       const res = await safeFetchJson<ExtractApiResponse>(
         '/api/extract-document',
         {
@@ -201,7 +195,7 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
             mimeType: parsed.mimeType,
           }),
         },
-        'UploadPanel.handleFile'
+        'UploadPanel.runOptionalAiScan'
       );
 
       if (res.ok && res.data) {
@@ -214,21 +208,62 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
           res.data
         );
         setScanSummary(
-          `${res.data.findingsSummary || localData.findingsSummary}${tableMsg} Checklist updated automatically.`
+          `${res.data.findingsSummary || 'Deep structure scan finished.'}${tableMsg} Duplicate tags stripped and chapters re-ordered cleanly.`
         );
+        setWarning('');
       } else {
-        // Keep local extraction intact and surface an actionable non-fatal notice
-        if (parsed.rawText) {
-          setScanSummary(`${localData.findingsSummary}${tableMsg} Checklist updated from local parser.`);
-          setWarning(
-            `Deep server scan skipped: ${res.error || 'server response unavailable.'} Your local parsed text and tables were still saved safely.`
-          );
-        } else {
-          setError(
-            res.error ||
-              'No readable text could be extracted from this file. Try a clearer screenshot or a .docx/.pdf with selectable text.'
-          );
-        }
+        setWarning(
+          `Optional AI scan skipped: ${res.error || 'service unavailable.'} Your fast local parsed document and tables are already saved.`
+        );
+      }
+    } finally {
+      setAiScanning(false);
+      setStatus('');
+    }
+  };
+
+  const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setBusy(true);
+    setProgressPct(15);
+    setError('');
+    setWarning('');
+    setScanSummary('');
+    setStatus(`Reading ${file.name}…`);
+
+    try {
+      const parsed = await parseUploadedFile(file, (label, pct) => {
+        setStatus(label);
+        if (typeof pct === 'number') setProgressPct(Math.min(95, Math.max(15, pct)));
+      });
+
+      setLastParsed(parsed);
+      if (parsed.warning) setWarning(parsed.warning);
+
+      // FAST LOCAL-FIRST EXTRACTION: runs in < 50ms on .docx / .txt / text-rich PDFs!
+      const localData = extractLocalDraftFromText(parsed.rawText, parsed.fileName);
+      const tableMsg = applyExtractedData(
+        parsed.fileName,
+        parsed.rawText,
+        parsed.tables.length,
+        parsed.budgetTable,
+        parsed.ganttTable,
+        localData
+      );
+
+      const hasUsableText = parsed.rawText.replace(/\s+/g, '').length >= 40;
+      if (hasUsableText) {
+        setScanSummary(
+          `${localData.findingsSummary}${tableMsg} Completed locally in ${parsed.parseTimeMs}ms (${parsed.extractionMethod}) — checklist updated instantly.`
+        );
+      } else if (parsed.fileBase64) {
+        // Only invoke server scanner automatically when local text is missing (e.g. image-only scanned PDF)
+        await runOptionalAiScan(parsed, tableMsg);
+      } else {
+        setError(
+          'No readable text could be extracted from this file. Try a clearer screenshot or a .docx/.pdf with selectable text.'
+        );
       }
 
       setProgressPct(100);
@@ -259,12 +294,16 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
             <Upload className="h-5 w-5 text-[#FBF6EB]" />
           </div>
           <div className="min-w-0">
-            <h2 className="text-lg font-bold">Upload & Scan Your Document</h2>
+            <div className="flex items-center gap-2">
+              <h2 className="text-lg font-bold">Fast Upload & Scan</h2>
+              <span className="inline-flex items-center gap-1 rounded-md bg-white/15 px-2 py-0.5 text-[10px] font-semibold text-[#FBF6EB]">
+                <Zap className="h-3 w-3" /> Instant XML
+              </span>
+            </div>
             <p className="mt-1 text-xs leading-relaxed text-white/85">
-              Real local parsing for <strong className="text-white">.docx</strong> (mammoth),{' '}
-              <strong className="text-white">.pdf</strong> (pdf.js),{' '}
-              <strong className="text-white">WPS Office photos/screenshots</strong> (OCR), and{' '}
-              <strong className="text-white">.doc / .txt</strong>. Updates your document and checklist immediately.
+              Direct <strong className="text-white">.docx XML</strong> parsing in-browser (no slow full-doc AI rewrites),{' '}
+              <strong className="text-white">.pdf</strong> text reading, and OCR <strong className="text-white">only on image uploads</strong>.
+              Preserves exact student details, authorization letters, Budget & Gantt tables.
             </p>
           </div>
         </div>
@@ -276,7 +315,7 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
             type="file"
             accept=".docx,.doc,.pdf,.txt,.md,image/*"
             className="hidden"
-            disabled={busy}
+            disabled={busy || aiScanning}
             onChange={handleFile}
           />
         </label>
@@ -285,7 +324,7 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
           <div className="mt-3 space-y-1">
             <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/20">
               <div
-                className="h-full bg-[#C5A059] transition-all duration-300"
+                className="h-full bg-[#C5A059] transition-all duration-200"
                 style={{ width: `${progressPct}%` }}
               />
             </div>
@@ -309,8 +348,21 @@ export const UploadPanel: React.FC<UploadPanelProps> = ({
       )}
 
       {scanSummary && (
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-xs leading-relaxed text-emerald-900">
-          <strong className="font-semibold">Scan complete:</strong> {scanSummary}
+        <div className="space-y-2.5 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-xs leading-relaxed text-emerald-900">
+          <p>
+            <strong className="font-semibold">Scan complete:</strong> {scanSummary}
+          </p>
+          {lastParsed && (
+            <button
+              type="button"
+              disabled={aiScanning}
+              onClick={() => runOptionalAiScan(lastParsed)}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[#6D1B2A]/30 bg-white px-3 text-xs font-semibold text-[#6D1B2A] hover:bg-[#F6ECEE] disabled:opacity-50"
+            >
+              {aiScanning ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+              {aiScanning ? 'Polishing structure…' : 'Run Optional AI Deep Polish'}
+            </button>
+          )}
         </div>
       )}
 

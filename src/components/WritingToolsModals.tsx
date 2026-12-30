@@ -14,8 +14,11 @@ import {
   getBlueprintSections,
   getChapterHeading,
   isUnverifiedReference,
+  sanitizeAndOrderSections,
+  stripForeignHeadingsFromProse,
   uid,
 } from '../lib/kmtcRules';
+import { generateCompleteChapter4And5 } from '../lib/generators';
 import { safeFetchJson } from '../lib/safeJson';
 import { ModalShell } from './ModalShell';
 
@@ -325,32 +328,68 @@ export const ReferencesModal: React.FC<{
   );
 };
 
-/* ============ CHAPTER 5 MAKER ============ */
+/* ============ CHAPTER 5 MAKER (STRICT 5.1 – 5.5) ============ */
 export const Chapter5Modal: React.FC<{
   draft: DraftDocument;
-  onSaveSections: (updates: Array<{ id: string; content: string }>) => void;
+  onSaveSections: (updates: Array<{ id: string; heading?: string; content: string }>) => void;
   onClose: () => void;
 }> = ({ draft, onSaveSections, onClose }) => {
   const existing = (num: string) => draft.sections.find((s) => s.number === num)?.content ?? '';
-  const [discussion, setDiscussion] = useState(existing('5.1'));
-  const [conclusion, setConclusion] = useState(existing('5.2'));
-  const [recommendations, setRecommendations] = useState(existing('5.3'));
+  const collectSubSections = (prefix: string) =>
+    draft.sections
+      .filter((s) => s.chapter === 5 && s.number.startsWith(prefix + '.') && s.content.trim())
+      .map((s) => `${s.heading}: ${s.content}`)
+      .join('\n\n');
+
+  const [intro, setIntro] = useState(existing('5.1'));
+  const [discussion, setDiscussion] = useState(() =>
+    [existing('5.2'), collectSubSections('5.2')].filter(Boolean).join('\n\n')
+  );
+  const [conclusions, setConclusions] = useState(() =>
+    [existing('5.3'), collectSubSections('5.3')].filter(Boolean).join('\n\n')
+  );
+  const [recommendations, setRecommendations] = useState(() =>
+    [existing('5.4'), collectSubSections('5.4')].filter(Boolean).join('\n\n')
+  );
+  const [summary, setSummary] = useState(existing('5.5'));
   const [notes, setNotes] = useState('');
   const [loading, setLoading] = useState(false);
+  const [status, setStatus] = useState('');
   const [error, setError] = useState('');
+
+  const buildInstantCh5 = () => {
+    setError('');
+    const { ch5Sections } = generateCompleteChapter4And5(draft);
+    const byNum = (num: string) => ch5Sections.find((s) => s.number === num)?.content ?? '';
+    const subJoin = (prefix: string) =>
+      ch5Sections
+        .filter((s) => s.number.startsWith(prefix + '.'))
+        .map((s) => `${s.number} ${s.heading}\n${s.content}`)
+        .join('\n\n');
+
+    setIntro(byNum('5.1'));
+    setDiscussion([byNum('5.2'), subJoin('5.2')].filter(Boolean).join('\n\n'));
+    setConclusions([byNum('5.3'), subJoin('5.3')].filter(Boolean).join('\n\n'));
+    setRecommendations([byNum('5.4'), subJoin('5.4')].filter(Boolean).join('\n\n'));
+    setSummary(byNum('5.5'));
+    setStatus('Built Chapter 5 (5.1–5.5) instantly from your Chapter 4 findings and objectives.');
+  };
 
   const generateCh5 = async () => {
     setLoading(true);
     setError('');
+    setStatus('');
     try {
       const ch4Summary = draft.chapter4Tables
         .map((t) => `Table ${t.number}: ${t.title} — ${t.rows.map((r) => `${r.category}: ${r.frequency}`).join(', ')}`)
         .join('\n');
       const res = await safeFetchJson<{
+        introduction?: string;
         discussion?: string;
         conclusion?: string;
         recommendations?: string;
         furtherResearch?: string;
+        summary?: string;
       }>(
         '/api/generate-section',
         {
@@ -364,10 +403,15 @@ export const Chapter5Modal: React.FC<{
         },
         'Chapter5Modal.generateCh5'
       );
-      if (!res.ok || !res.data) throw new Error(res.error || 'Could not generate Chapter 5.');
-      setDiscussion(res.data.discussion ?? '');
-      setConclusion(res.data.conclusion ?? '');
-      setRecommendations(`${res.data.recommendations ?? ''}\n\n${res.data.furtherResearch ?? ''}`.trim());
+      if (!res.ok || !res.data) throw new Error(res.error || 'Could not polish Chapter 5.');
+      if (res.data.introduction) setIntro(res.data.introduction);
+      if (res.data.discussion) setDiscussion(res.data.discussion);
+      if (res.data.conclusion) setConclusions(res.data.conclusion);
+      setRecommendations(
+        `${res.data.recommendations ?? ''}\n\n${res.data.furtherResearch ?? ''}`.trim() || recommendations
+      );
+      if (res.data.summary) setSummary(res.data.summary);
+      setStatus('AI polished Chapter 5 prose.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Generation error.');
     } finally {
@@ -378,7 +422,7 @@ export const Chapter5Modal: React.FC<{
   return (
     <ModalShell
       title="Chapter 5 Maker"
-      subtitle="Discussion, Conclusions & Recommendations aligned with Abstract & Chapter 4"
+      subtitle="Strict KMTC order: 5.1 Introduction · 5.2 Discussion · 5.3 Conclusions · 5.4 Recommendations · 5.5 Summary"
       onClose={onClose}
       wide
       footer={
@@ -390,9 +434,11 @@ export const Chapter5Modal: React.FC<{
             type="button"
             onClick={() => {
               onSaveSections([
-                { id: '5.1', content: discussion },
-                { id: '5.2', content: conclusion },
-                { id: '5.3', content: recommendations },
+                { id: '5.1', heading: 'Introduction', content: intro },
+                { id: '5.2', heading: 'Discussion', content: discussion },
+                { id: '5.3', heading: 'Conclusions', content: conclusions },
+                { id: '5.4', heading: 'Recommendations', content: recommendations },
+                { id: '5.5', heading: 'Summary', content: summary },
               ]);
               onClose();
             }}
@@ -404,7 +450,7 @@ export const Chapter5Modal: React.FC<{
       }
     >
       <div className="space-y-4">
-        <div className="rounded-xl border border-stone-200 bg-[#FAF8F6] p-3.5">
+        <div className="rounded-xl border border-stone-200 bg-[#FAF8F6] p-3.5 space-y-2.5">
           <input
             type="text"
             value={notes}
@@ -412,29 +458,48 @@ export const Chapter5Modal: React.FC<{
             placeholder="Optional key findings or policy recommendations to highlight…"
             className="min-h-[42px] w-full rounded-xl border border-stone-300 bg-white px-3 text-xs"
           />
-          <button
-            type="button"
-            disabled={loading}
-            onClick={generateCh5}
-            className="mt-2.5 flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#6D1B2A] px-4 text-xs font-semibold text-white disabled:opacity-50"
-          >
-            {loading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-            Generate Draft from Objectives & Chapter 4
-          </button>
-          {error && <p className="mt-2 text-xs text-red-700">{error}</p>}
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={buildInstantCh5}
+              className="flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#6D1B2A] px-4 text-xs font-semibold text-white hover:bg-[#541420]"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              Build from Chapter 4 (Instant)
+            </button>
+            <button
+              type="button"
+              disabled={loading}
+              onClick={generateCh5}
+              className="flex min-h-[42px] items-center gap-1.5 rounded-xl border border-[#C5A059] bg-[#FBF6EB] px-4 text-xs font-semibold text-[#543E14] disabled:opacity-50"
+            >
+              {loading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              Optional AI Polish
+            </button>
+          </div>
+          {status && <p className="text-xs font-medium text-emerald-700">{status}</p>}
+          {error && <p className="text-xs text-red-700">{error}</p>}
         </div>
 
         <label className="block">
-          <span className="mb-1 block text-xs font-semibold">5.1 Discussion</span>
+          <span className="mb-1 block text-xs font-semibold">5.1 Introduction</span>
+          <textarea rows={3} value={intro} onChange={(e) => setIntro(e.target.value)} className="w-full rounded-xl border border-stone-300 p-3 text-xs leading-relaxed" />
+        </label>
+        <label className="block">
+          <span className="mb-1 block text-xs font-semibold">5.2 Discussion</span>
           <textarea rows={5} value={discussion} onChange={(e) => setDiscussion(e.target.value)} className="w-full rounded-xl border border-stone-300 p-3 text-xs leading-relaxed" />
         </label>
         <label className="block">
-          <span className="mb-1 block text-xs font-semibold">5.2 Conclusion</span>
-          <textarea rows={4} value={conclusion} onChange={(e) => setConclusion(e.target.value)} className="w-full rounded-xl border border-stone-300 p-3 text-xs leading-relaxed" />
+          <span className="mb-1 block text-xs font-semibold">5.3 Conclusions</span>
+          <textarea rows={4} value={conclusions} onChange={(e) => setConclusions(e.target.value)} className="w-full rounded-xl border border-stone-300 p-3 text-xs leading-relaxed" />
         </label>
         <label className="block">
-          <span className="mb-1 block text-xs font-semibold">5.3 Recommendations</span>
+          <span className="mb-1 block text-xs font-semibold">5.4 Recommendations</span>
           <textarea rows={4} value={recommendations} onChange={(e) => setRecommendations(e.target.value)} className="w-full rounded-xl border border-stone-300 p-3 text-xs leading-relaxed" />
+        </label>
+        <label className="block">
+          <span className="mb-1 block text-xs font-semibold">5.5 Summary</span>
+          <textarea rows={3} value={summary} onChange={(e) => setSummary(e.target.value)} className="w-full rounded-xl border border-stone-300 p-3 text-xs leading-relaxed" />
         </label>
       </div>
     </ModalShell>
@@ -654,7 +719,7 @@ export const ChapterStudioModal: React.FC<{
             chapter: ch,
             number: num,
             heading: sec.heading,
-            content: sec.content,
+            content: stripForeignHeadingsFromProse(sec.content || '', ch),
           };
           if (existingIdx >= 0) nextSections[existingIdx] = item;
           else nextSections.push(item);
@@ -662,7 +727,7 @@ export const ChapterStudioModal: React.FC<{
         return {
           ...prev,
           metadata: { ...prev.metadata, studyType: targetType },
-          sections: nextSections,
+          sections: sanitizeAndOrderSections(nextSections, targetType),
           updatedAt: new Date().toISOString(),
         };
       });

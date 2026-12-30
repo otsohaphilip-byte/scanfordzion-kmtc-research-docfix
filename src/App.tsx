@@ -47,8 +47,12 @@ import {
   computeMissingChecklist,
   createEmptyDraft,
   formatRelativeTime,
+  sanitizeAndOrderSections,
+  stripDepartmentPrefix,
+  stripForeignHeadingsFromProse,
   uid,
 } from './lib/kmtcRules';
+import { applyGeneratedChapter4And5ToDraft } from './lib/generators';
 import {
   clearHistory,
   clearUnpinnedDrafts,
@@ -805,6 +809,13 @@ export default function App() {
             onTogglePreviewMode={() => setPreviewMode((m) => (m === 'wps' ? 'edit' : 'wps'))}
             onToggleTocNumbers={handleToggleTocNumbers}
             onUpdateDraft={updateActiveDraft}
+            onRenameFile={(name) =>
+              updateActiveDraft((prev) => ({
+                ...prev,
+                fileName: name,
+                updatedAt: new Date().toISOString(),
+              }))
+            }
             onOpenModal={openModalWithTab}
             onExported={(label) => {
               logActivity(label, 'exported');
@@ -818,6 +829,13 @@ export default function App() {
             draft={activeDraft}
             settings={settings}
             onToggleTocNumbers={handleToggleTocNumbers}
+            onRenameFile={(name) =>
+              updateActiveDraft((prev) => ({
+                ...prev,
+                fileName: name,
+                updatedAt: new Date().toISOString(),
+              }))
+            }
             onExported={(label) => logActivity(`Exported ${label}`, 'exported')}
             onOpenModal={(m) => openModalWithTab(m)}
             onPrintPdf={() => {
@@ -927,7 +945,13 @@ export default function App() {
                 const ch = Number(sec.chapter) || 1;
                 const num = sec.id || `${ch}.${idx + 1}`;
                 const found = mergedSections.findIndex((x) => x.id === num || x.number === num);
-                const nextItem = { id: num, chapter: ch, number: num, heading: sec.heading, content: sec.content };
+                const nextItem = {
+                  id: num,
+                  chapter: ch,
+                  number: num,
+                  heading: sec.heading,
+                  content: stripForeignHeadingsFromProse(sec.content || '', ch),
+                };
                 if (found >= 0) mergedSections[found] = nextItem;
                 else mergedSections.push(nextItem);
               });
@@ -936,7 +960,11 @@ export default function App() {
                 : prev.references;
               return {
                 ...prev,
-                metadata: { ...prev.metadata, exactTitle: title },
+                metadata: {
+                  ...prev.metadata,
+                  exactTitle: title,
+                  department: stripDepartmentPrefix(prev.metadata.department),
+                },
                 abstract: typeof payload.abstract === 'string' ? payload.abstract : prev.abstract,
                 keywords: typeof payload.keywords === 'string' ? payload.keywords : prev.keywords,
                 dedication: typeof payload.dedication === 'string' ? payload.dedication : prev.dedication,
@@ -959,7 +987,7 @@ export default function App() {
                       definition: d.definition,
                     }))
                   : prev.definitions,
-                sections: mergedSections,
+                sections: sanitizeAndOrderSections(mergedSections, prev.metadata.studyType),
                 references: cleanRefs,
                 updatedAt: new Date().toISOString(),
               };
@@ -982,13 +1010,15 @@ export default function App() {
               metadata: {
                 ...prev.metadata,
                 exactTitle: title,
-                department: prev.metadata.department.trim() || department,
+                department: prev.metadata.department.trim()
+                  ? stripDepartmentPrefix(prev.metadata.department)
+                  : stripDepartmentPrefix(department),
                 programmeFullName: prev.metadata.programmeFullName.trim() || programme,
                 studySite: studySite || prev.metadata.studySite,
               },
               updatedAt: new Date().toISOString(),
             }));
-            logActivity('Selected title from Title Bank', 'saved', undefined, department);
+            logActivity('Selected title from Title Bank', 'saved', undefined, stripDepartmentPrefix(department));
             showToast('Title applied to cover page, declaration & preview');
           }}
           onClose={() => setModal(null)}
@@ -1069,6 +1099,11 @@ export default function App() {
             logActivity(`Saved ${tables.length} Chapter 4 table(s)`, 'saved');
             showToast(`Saved ${tables.length} Chapter 4 table(s) & chart(s)`);
           }}
+          onGenerateCompleteCh4And5={() => {
+            updateActiveDraft(applyGeneratedChapter4And5ToDraft);
+            logActivity('Generated complete Chapter 4 & 5', 'generated', 'Dissertation');
+            showToast('Generated Chapter 4 & 5 synced to locked n');
+          }}
           onClose={() => setModal(null)}
         />
       )}
@@ -1077,16 +1112,35 @@ export default function App() {
         <Chapter5Modal
           draft={activeDraft}
           onSaveSections={(updates) => {
-            updateActiveDraft((prev) => ({
-              ...prev,
-              sections: prev.sections.map((s) => {
-                const match = updates.find((u) => u.id === s.number);
-                return match ? { ...s, content: match.content } : s;
-              }),
-              updatedAt: new Date().toISOString(),
-            }));
-            logActivity('Updated Chapter 5', 'saved');
-            showToast('Chapter 5 saved');
+            updateActiveDraft((prev) => {
+              const otherChapters = prev.sections.filter((s) => s.chapter !== 5);
+              const nextCh5 = updates.map((u) => ({
+                id: u.id,
+                chapter: 5,
+                number: u.id,
+                heading: u.heading || (
+                  u.id === '5.1'
+                    ? 'Introduction'
+                    : u.id === '5.2'
+                    ? 'Discussion'
+                    : u.id === '5.3'
+                    ? 'Conclusions'
+                    : u.id === '5.4'
+                    ? 'Recommendations'
+                    : 'Summary'
+                ),
+                content: stripForeignHeadingsFromProse(u.content, 5),
+              }));
+              const nextType = prev.metadata.studyType === 'Proposal' ? 'Dissertation' : prev.metadata.studyType;
+              return {
+                ...prev,
+                metadata: { ...prev.metadata, studyType: nextType },
+                sections: sanitizeAndOrderSections([...otherChapters, ...nextCh5], nextType),
+                updatedAt: new Date().toISOString(),
+              };
+            });
+            logActivity('Updated Chapter 5 (5.1–5.5)', 'saved');
+            showToast('Chapter 5 saved in strict KMTC order');
           }}
           onClose={() => setModal(null)}
         />

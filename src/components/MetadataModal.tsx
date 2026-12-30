@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Lock, Search, Check } from 'lucide-react';
 import { MetadataState, StudyType } from '../types/kmtc';
 import { KMTC_AWARD_LEVELS, KMTC_CAMPUSES, KMTC_PROGRAMMES } from '../data/kmtcCourses';
-import { KMTC_INSTITUTION, countWords } from '../lib/kmtcRules';
+import { KMTC_INSTITUTION, countWords, stripDepartmentPrefix } from '../lib/kmtcRules';
 import { ModalShell } from './ModalShell';
 
 interface MetadataModalProps {
@@ -60,7 +60,15 @@ export const MetadataModal: React.FC<MetadataModalProps> = ({
           <button
             type="button"
             onClick={() => {
-              onSave(form, draftName.trim() || fileName);
+              onSave(
+                {
+                  ...form,
+                  department: stripDepartmentPrefix(form.department),
+                  supervisor1Dept: stripDepartmentPrefix(form.supervisor1Dept),
+                  supervisor2Dept: form.supervisor2Dept.trim(),
+                },
+                draftName.trim() || fileName
+              );
               onClose();
             }}
             className="min-h-[44px] rounded-xl bg-[#6D1B2A] px-5 text-sm font-semibold text-white hover:bg-[#541420]"
